@@ -976,7 +976,14 @@ test('the band opens the way it was left: the summary or the picture, and the te
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
 
   const picture = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(String((await picture.find({ type: 'Svg' }))?.props.source)).toContain('width="2000" height="480"')
+  const strip = await picture.find({ type: 'Svg' })
+  expect(strip?.props.height).toBe(112)
+  expect(String(strip?.props.source)).toContain('viewBox="-400 0 1200 96" width="1400" height="112" preserveAspectRatio="xMidYMid slice"')
+  // An open tab takes the strip's place, and closing it brings the room back.
+  await picture.press({ key: 'tab-quests' })
+  expect(await picture.find({ type: 'Svg' })).toBeUndefined()
+  await picture.press({ key: 'tab-quests' })
+  expect(await picture.find({ type: 'Svg' })).toBeDefined()
   expect((await picture.find({ type: 'Button', key: 'view-toggle' }))?.props.label).toBe('Summary')
   await picture.unmount()
 

@@ -42,8 +42,9 @@ what the new one saved.
 
 - **The band.** Above the prompt: the room, your level, an XP bar, and one quiet line with your streak, combo and
   today's XP. Buttons open the quests, badges, room and ranks panels; press an open one again to close it.
-  In the desktop app and VS Code the room spans the band, with your level and XP under it. Summary hides the
-  picture and shows the XP bar; Picture brings it back. The band opens the way you left it.
+  In the desktop app and VS Code the room is a strip across the band at one height, your level and the tabs above
+  it. An open tab takes the strip's place, except Room and a friend's visit, which keep the room in view. Summary
+  hides the picture and shows the XP bar; Picture brings it back. The band opens the way you left it.
 - **The room.**
   - The window follows your local time: dawn, midday sun, dusk, then a night sky with stars.
   - A clock on the right-hand wall tells the real time.

@@ -504,7 +504,15 @@ export type Nook = {
   finds: readonly Find[]
   helpers: number
   visitor: VisitorId | null
+  /** Drawn for a band-wide strip: the wall and desk run on past both sides of the room. */
+  isWide?: boolean
 }
+
+// The wide strip: the room in the middle of three room-widths, drawn at a fixed height. The markup's
+// own width is the strip's at that height, so a slot narrower than it trims the sides (`slice`) and
+// never the floor or the ceiling.
+export const WIDE_HEIGHT = 112
+const WIDE_SIDE = 400
 
 const WALLS: Record<string, string> = {
   ink: '#16181F',
@@ -1306,8 +1314,11 @@ export const nookSvg = (n: Nook) => {
   const [deskFront, deskTop, deskGrain] = DESKS[n.decor.desk] ?? ['#3A2C24', '#4A382D', '#2C211B']
   const isWinter = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)
   const bulbs = isWinter ? ['#E5655A', '#6FBF8B', '#FFCF70'] : ['#FFCF70']
+  const side = n.isWide === true ? WIDE_SIDE : 0
+  // On the wide strip the string runs on, one more swag to each side, with no bulbs of its own.
+  const swags = side === 0 ? 'M4 5Q102 23 200 5Q298 23 396 5' : 'M-392 5Q-294 23 -196 5Q-98 23 4 5Q102 23 200 5Q298 23 396 5Q494 23 592 5Q690 23 788 5'
   const lanterns =
-    '<path d="M4 5Q102 23 200 5Q298 23 396 5" fill="none" stroke="#3B3654" stroke-width="1"/>' +
+    `<path d="${swags}" fill="none" stroke="#3B3654" stroke-width="1"/>` +
     Array.from({ length: 15 }, (_, i) => {
       const x = 14 + i * 26.5
       const t = ((x - 4) % 196) / 196
@@ -1392,16 +1403,21 @@ export const nookSvg = (n: Nook) => {
     (n.isChestReady ? shade(384, 13) : '')
   const vignette =
     '<radialGradient id="vg" cx=".5" cy=".45" r=".75"><stop offset=".55" stop-color="#0B0C12" stop-opacity="0"/><stop offset="1" stop-color="#0B0C12" stop-opacity=".45"/></radialGradient>' +
-    '<rect width="400" height="96" rx="10" fill="url(#vg)"/>'
+    `<rect x="${-side}" width="${400 + 2 * side}" height="96" rx="10" fill="url(#vg)"/>`
+  const header =
+    side === 0
+      ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 96" width="400" height="96">'
+      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-side} 0 ${400 + 2 * side} 96" ` +
+        `width="${Math.round(((400 + 2 * side) * WIDE_HEIGHT) / 96)}" height="${WIDE_HEIGHT}" preserveAspectRatio="xMidYMid slice">`
 
   return (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 96" width="400" height="96">' +
+    header +
     `<style>${style}</style>` +
     '<defs><linearGradient id="mb" x1="0" y1="0" x2="0" y2="1">' +
     `<stop offset="0" stop-color="${stage.light}"/><stop offset="1" stop-color="${stage.body}"/></linearGradient>` +
-    '<clipPath id="room"><rect width="400" height="96" rx="10"/></clipPath></defs>' +
+    `<clipPath id="room"><rect x="${-side}" width="${400 + 2 * side}" height="96" rx="10"/></clipPath></defs>` +
     '<g clip-path="url(#room)">' +
-    `<rect x="0" y="0" width="400" height="96" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
+    `<rect x="${-side}" y="0" width="${400 + 2 * side}" height="96" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
     skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter, n.now) +
     flowersArt(n.quests, lock) +
     petArt(n.decor.pet) +
@@ -1411,8 +1427,9 @@ export const nookSvg = (n: Nook) => {
     crest +
     shelf +
     // The desk has a lit top where things stand, a bevelled lip and a darker front.
-    `<rect x="0" y="76" width="400" height="20" fill="${deskFront}"/><rect x="0" y="76" width="400" height="6" fill="${deskTop}"/>` +
-    `<rect x="0" y="82" width="400" height="1.4" fill="${mix(deskTop, '#FFFFFF', 0.16)}"/>` +
+    `<rect x="${-side}" y="76" width="${400 + 2 * side}" height="20" fill="${deskFront}"/>` +
+    `<rect x="${-side}" y="76" width="${400 + 2 * side}" height="6" fill="${deskTop}"/>` +
+    `<rect x="${-side}" y="82" width="${400 + 2 * side}" height="1.4" fill="${mix(deskTop, '#FFFFFF', 0.16)}"/>` +
     `<path d="M40 90h70M240 91h90" stroke="${deskGrain}" stroke-width=".9" opacity=".7"/>` +
     spill +
     warmth +

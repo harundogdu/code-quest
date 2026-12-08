@@ -16,6 +16,7 @@ import {
   findsSvg,
   keepsakesOf,
   nookSvg,
+  WIDE_HEIGHT,
   readRoomCode,
   roomCodeOf,
   sightingsAt,
@@ -1415,9 +1416,6 @@ const leaveVisit = async ($: EngineInterface) => {
 // The room is drawn afresh only when something in it changed, or every few minutes: a drawing
 // that is handed over unchanged keeps running, and a fresh one starts where the old one was.
 let sceneCache = { key: '', source: '', madeAt: 0 }
-// The scene's own size in its markup, and the size claimed when the picture spans the band.
-const SCENE_SIZE = 'viewBox="0 0 400 96" width="400" height="96"'
-const WIDE_SIZE = 'viewBox="0 0 400 96" width="2000" height="480"'
 const sceneOf = (input: Nook) => {
   const { now, ...rest } = input
   const key = JSON.stringify(rest)
@@ -1692,7 +1690,9 @@ export const register: Register = on => {
     await read($, tick)
     const live = (await read($, game)).live
     // A friend's room is shown as it stands at rest, every lantern lit for the visit.
-    const scene = guest !== null ? sceneOf({
+    // The terminal has no picture to show, so it always gets the summary.
+    const view = (await read($, look)) === 'summary' || !hasArt ? 'summary' : 'picture'
+    const scene = view === 'summary' ? '' : guest !== null ? sceneOf({
       level: guest.level,
       now,
       isWorking: false,
@@ -1708,6 +1708,7 @@ export const register: Register = on => {
       finds: guest.finds,
       helpers: 0,
       visitor: guestOnSill?.id ?? null,
+      isWide: true,
     }) : sceneOf({
       level: v.level,
       now,
@@ -1724,6 +1725,7 @@ export const register: Register = on => {
       finds: foundNow,
       helpers: Math.min(MAX_HELPERS, team.rows.length),
       visitor: guestOnSill?.id ?? null,
+      isWide: true,
     })
 
     // The band has little height in an editor, so every panel is a handful of one-line rows.
@@ -1939,8 +1941,7 @@ export const register: Register = on => {
     ]
       .filter(part => part !== '')
       .join(' · ')
-    // The way between the picture and the summary, on the row of tabs; the terminal has no picture to go back to.
-    const view = (await read($, look)) === 'summary' || !hasArt ? 'summary' : 'picture'
+    // The way between the picture and the summary sits on the row of tabs.
     const flip = hasArt ? (
       <Button
         key="view-toggle"
@@ -2048,14 +2049,20 @@ export const register: Register = on => {
         </Box>
       )
 
-    // The picture spans the band: the markup claims more width than any slot, and the height follows.
+    // The strip keeps one height at any width. An open tab takes its place, so the band does not grow, except
+    // where the panel is about the room itself: the decor pickers and a friend's visit keep it in view.
+    const showsRoom = open === 'room' || guest !== null
+    const framed =
+      panel === null ? null : hasArt ? (
+        <Box flexDirection="column" borderStyle="round" borderColor="#39323F" paddingX={1}>
+          {panel}
+        </Box>
+      ) : (
+        panel
+      )
     const top =
       view === 'picture' ? (
         <Box flexDirection="column">
-          {art(
-            scene.replace(SCENE_SIZE, WIDE_SIZE),
-            guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${stage.name} companion's room`,
-          )}
           <Box flexDirection="row" alignItems="center" gap={1}>
             <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
             <Text color="#E09F4B">{`${v.into}/${v.need} to Lv ${v.level + 1}`}</Text>
@@ -2069,6 +2076,14 @@ export const register: Register = on => {
           <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
             {tabs}
           </Box>
+          {(framed === null || showsRoom) &&
+            art(
+              scene,
+              guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${stage.name} companion's room`,
+              undefined,
+              WIDE_HEIGHT,
+            )}
+          {framed}
         </Box>
       ) : (
         status
@@ -2079,13 +2094,7 @@ export const register: Register = on => {
         {top}
         {crewStrip}
         {said !== '' && <Text color="#E7B76B">{said}</Text>}
-        {panel !== null && hasArt ? (
-          <Box flexDirection="column" borderStyle="round" borderColor="#39323F" paddingX={1}>
-            {panel}
-          </Box>
-        ) : (
-          panel
-        )}
+        {view === 'summary' && framed}
       </Box>
     )
   })
