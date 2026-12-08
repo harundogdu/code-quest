@@ -508,17 +508,19 @@ const badgeProgress = (id: BadgeId, v: View): [number, number] | null => {
   }
 }
 
-const nextBadge = (v: View) => {
+const lockedByProgress = (v: View) => {
   const owned = new Set(v.badges)
   const open = BADGES.filter(badge => !owned.has(badge.id)).map(badge => {
     const progress = badgeProgress(badge.id, v)
 
-    return { badge, progress, share: progress === null ? 0 : progress[0] / progress[1] }
+    return { badge, progress, share: progress === null ? 0 : Math.min(1, progress[0] / progress[1]) }
   })
   open.sort((a, b) => b.share - a.share)
 
-  return open[0]
+  return open
 }
+
+const nextBadge = (v: View) => lockedByProgress(v)[0]
 
 const summaryOf = (v: View, joined: Seat | null) => {
   const c = v.counts
@@ -553,22 +555,25 @@ const summaryOf = (v: View, joined: Seat | null) => {
 // ---------------------------------------------------------------- drawings
 
 const GALLERY_COLUMNS = 8
+const GALLERY_NEXT = 3
 
-// The whole badge wall in one drawing: earned medals shine, locked ones are grey with a progress arc.
+// The badge wall: every earned medal, then the locked ones closest to done with their progress
+// ring, then how many more wait. Locked medals stay dark so the earned ones carry the wall.
 const gallerySvg = (v: View) => {
   const owned = new Set(v.badges)
-  const rows = Math.ceil(BADGES.length / GALLERY_COLUMNS)
-  const cells = BADGES.map((badge, i) => {
-    const x = (i % GALLERY_COLUMNS) * 64 + 32
-    const y = Math.floor(i / GALLERY_COLUMNS) * 66 + 24
-    const has = owned.has(badge.id)
-    const glyph =
-      `<text x="${x}" y="${y + 4.5}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="${badge.glyph.length > 1 ? 11 : 14}" ` +
-      `font-weight="800" fill="${has ? '#5A2F06' : '#7B8088'}">${badge.glyph}</text>`
-    const label =
-      `<text x="${x}" y="${y + 34}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.5" ` +
-      `font-weight="600" fill="${has ? '#E9A23B' : '#8C9199'}">${badge.name}</text>`
-    if (has) {
+  const earned = BADGES.filter(badge => owned.has(badge.id))
+  const closest = lockedByProgress(v).slice(0, GALLERY_NEXT)
+  const rest = BADGES.length - earned.length - closest.length
+  const count = earned.length + closest.length + (rest > 0 ? 1 : 0)
+  const columns = Math.min(GALLERY_COLUMNS, Math.max(count, 1))
+  const rows = Math.max(1, Math.ceil(count / GALLERY_COLUMNS))
+  const spot = (i: number) => [(i % GALLERY_COLUMNS) * 64 + 32, Math.floor(i / GALLERY_COLUMNS) * 66 + 24] as const
+  const text = (x: number, y: number, size: number, weight: number, fill: string, body: string) =>
+    `<text x="${x}" y="${y}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}">${body}</text>`
+  const medals = earned
+    .map((badge, i) => {
+      const [x, y] = spot(i)
+
       return (
         `<g class="m" style="animation-delay:${(i % 7) * 0.12}s">` +
         `<path d="M${x - 7} ${y + 12}l-4 11 5.5-2 3 5 2.5-10zM${x + 7} ${y + 12}l4 11-5.5-2-3 5-2.5-10z" fill="#D9534F"/>` +
@@ -576,31 +581,40 @@ const gallerySvg = (v: View) => {
         `<circle cx="${x}" cy="${y}" r="12" fill="none" stroke="#FFF1C2" stroke-width="1" opacity=".8"/>` +
         `<g clip-path="url(#c${i})"><g transform="rotate(20 ${x} ${y})"><rect class="shine" style="animation-delay:${(i * 0.53) % 4}s" x="${x - 28}" y="${y - 20}" width="9" height="40" fill="#fff" opacity=".55"/></g></g>` +
         `<clipPath id="c${i}"><circle cx="${x}" cy="${y}" r="16"/></clipPath>` +
-        glyph +
+        text(x, y + 4.5, badge.glyph.length > 1 ? 11 : 14, 800, '#5A2F06', badge.glyph) +
         '</g>' +
-        label
+        text(x, y + 34, 8.5, 600, '#E9A23B', badge.name)
       )
-    }
-    const progress = badgeProgress(badge.id, v)
-    const share = progress === null ? 0 : Math.min(1, progress[0] / progress[1])
-    const arc = 2 * Math.PI * 18
-    const ring =
-      share > 0
-        ? `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="#E9A23B" stroke-width="2.4" stroke-linecap="round" ` +
-          `stroke-dasharray="${(arc * share).toFixed(1)} ${arc.toFixed(1)}" transform="rotate(-90 ${x} ${y})"/>`
-        : ''
+    })
+    .join('')
+  const arc = 2 * Math.PI * 18
+  const pending = closest
+    .map(({ badge, share }, j) => {
+      const [x, y] = spot(earned.length + j)
+      const ring =
+        share > 0
+          ? `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="#E09F4B" stroke-width="2.4" stroke-linecap="round" ` +
+            `stroke-dasharray="${(arc * share).toFixed(1)} ${arc.toFixed(1)}" transform="rotate(-90 ${x} ${y})"/>`
+          : ''
 
-    return (
-      `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="#9AA0A8" stroke-opacity=".25" stroke-width="2.4"/>` +
-      ring +
-      `<circle cx="${x}" cy="${y}" r="15" fill="#C9CDD3" fill-opacity=".3" stroke="#9AA0A8" stroke-width="1.2"/>` +
-      glyph +
-      label
-    )
-  }).join('')
-
-  return (
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${GALLERY_COLUMNS * 64} ${rows * 66}" width="${GALLERY_COLUMNS * 64}" height="${rows * 66}">` +
+      return (
+        `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="#33303A" stroke-width="2.4"/>` +
+        ring +
+        `<circle cx="${x}" cy="${y}" r="15" fill="#24222C" stroke="#4A4553" stroke-width="1.2"/>` +
+        text(x, y + 4.5, badge.glyph.length > 1 ? 11 : 14, 800, '#8B8794', badge.glyph) +
+        text(x, y + 34, 8.5, 600, '#8B8794', badge.name)
+      )
+    })
+    .join('')
+  const [mx, my] = spot(earned.length + closest.length)
+  const more =
+    rest > 0
+      ? `<circle cx="${mx}" cy="${my}" r="15" fill="none" stroke="#4A4553" stroke-width="1.2" stroke-dasharray="3 3"/>` +
+        text(mx, my + 4.5, 12, 800, '#8B8794', `+${rest}`) +
+        text(mx, my + 34, 8.5, 600, '#8B8794', 'more')
+      : ''
+  const source =
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${columns * 64} ${rows * 66}" width="${columns * 64}" height="${rows * 66}">` +
     '<style>' +
     '.m{transform-box:fill-box;transform-origin:center;animation:in .5s cubic-bezier(.3,1.6,.5,1) both}' +
     '@keyframes in{from{opacity:0;transform:scale(.4)}}' +
@@ -609,9 +623,12 @@ const gallerySvg = (v: View) => {
     MOTION_OFF +
     '</style>' +
     `<defs>${GOLD}</defs>` +
-    cells +
+    medals +
+    pending +
+    more +
     '</svg>'
-  )
+
+  return { source, columns, rows }
 }
 
 // ---------------------------------------------------------------- engine glue
@@ -1037,21 +1054,21 @@ const loadDecor = async ($: EngineInterface) => {
   await update($, decor, () => stored)
 }
 
-// The next choice in the slot that the level has unlocked, saved for every session.
-const cycleDecor = async ($: EngineInterface, slot: Slot, level: number) => {
-  const entry = DECOR.find(item => item.slot === slot)
-  if (entry === undefined) {
+// The person's pick for a slot, saved for every session. A choice the level has not reached yet
+// is only named: the room stays as it was, and the redraw puts the picker back on the worn choice.
+const pickDecor = async ($: EngineInterface, slot: Slot, id: string, level: number) => {
+  const option = DECOR.find(item => item.slot === slot)?.options.find(choice => choice.id === id)
+  if (option === undefined) {
     return
   }
-  const current = await read($, decor)
-  const choices = entry.options.filter(option => option.level <= level)
-  const at = choices.findIndex(option => option.id === current[slot])
-  const picked = choices[(at + 1) % choices.length]
-  if (picked === undefined) {
+  if (option.level > level) {
+    await update($, note, () => `${option.name} unlocks at Lv ${option.level}.`)
+
     return
   }
-  const chosen: Decor = { ...current, [slot]: picked.id }
+  const chosen: Decor = { ...(await read($, decor)), [slot]: option.id }
   await update($, decor, () => chosen)
+  await update($, note, () => '')
   await $.store.set(DECOR_KEY, chosen)
 }
 
@@ -1211,7 +1228,7 @@ export const register: Register = on => {
     const joined = await read($, seat)
     const isRoomy = e.props.bodyColumns >= 64
     const hasArt = e.surface !== 'terminal'
-    const { Box, Button, Input, Progress, Text } = $.ui.resolve(e)
+    const { Box, Button, Input, Progress, Select, Text } = $.ui.resolve(e)
     const art = (source: string, alt: string, width?: number, height?: number): RenderElement | null => {
       if (!hasArt) {
         return null
@@ -1271,9 +1288,10 @@ export const register: Register = on => {
       )
     } else if (open === 'badges') {
       const upcoming = nextBadge(v)
+      const wall = gallerySvg(v)
       panel = (
         <Box flexDirection="column">
-          {art(gallerySvg(v), `${owned} of ${BADGES.length} badges earned`, 448, 116)}
+          {art(wall.source, `${owned} of ${BADGES.length} badges earned`, wall.columns * 56, wall.rows * 58)}
           {!hasArt &&
             BADGES.map(badge => (
               <Text key={badge.id} dimColor={!v.badges.includes(badge.id)}>
@@ -1352,27 +1370,24 @@ export const register: Register = on => {
       panel = (
         <Box flexDirection="column">
           <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
-            {DECOR.map(entry => {
-              const chosen = entry.options.find(option => option.id === room[entry.slot]) ?? entry.options[0]
-              const choices = entry.options.filter(option => option.level <= v.level).length
-              const nextAt = entry.options.find(option => option.level > v.level)?.level
-              const hint = choices > 1 ? ' ▸' : nextAt === undefined ? '' : ` · Lv ${nextAt}`
-
-              return (
-                <Button
-                  key={`decor-${entry.slot}`}
-                  label={`${entry.label}: ${chosen?.name ?? ''}${hint}`}
-                  dimColor={choices <= 1}
-                  onPress={guarded($, () => cycleDecor($, entry.slot, v.level))}
-                />
-              )
-            })}
+            {DECOR.map(entry => (
+              <Select
+                key={`decor-${entry.slot}`}
+                label={entry.label}
+                options={entry.options.map(option => ({
+                  value: option.id,
+                  label: option.level <= v.level ? option.name : `${option.name} · Lv ${option.level}`,
+                }))}
+                value={room[entry.slot]}
+                onSelect={value => {
+                  void guarded($, () => pickDecor($, entry.slot, value, v.level))()
+                }}
+              />
+            ))}
           </Box>
-          <Text dimColor>
-            {upcoming.length > 0
-              ? `Press to change. Next unlocks: ${upcoming.map(option => `${option.name} at Lv ${option.level}`).join(' · ')}`
-              : 'Press to change. Everything is unlocked.'}
-          </Text>
+          {upcoming.length > 0 && (
+            <Text dimColor>{`Next unlocks: ${upcoming.map(option => `${option.name} at Lv ${option.level}`).join(' · ')}`}</Text>
+          )}
         </Box>
       )
     } else if (open === 'chest') {

@@ -40,10 +40,11 @@ Built and tested on Claude Code 2.1.336. It draws in the terminal, in VS Code an
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - `/quest room` lets you change the wall, desk, computer, light, drink, plant and pet.
+  - `/quest room` gives you a picker for the wall, desk, computer, light, drink, plant and pet.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
 - **Daily quests.** Three a day. Claim their XP from the band once they are done.
-- **Badges.** Fifteen of them, from your first green test to a ten-day streak.
+- **Badges.** Fifteen of them, from your first green test to a ten-day streak. The wall shows the ones you earned
+  and the three you are closest to.
 - **Daily chest.** Open it once a day for a handful of bonus XP.
 
 ## Commands

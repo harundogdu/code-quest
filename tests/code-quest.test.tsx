@@ -392,16 +392,16 @@ test('the room tells the real time, types while Claude works, and keeps the chos
 
   await $.command.run(typed('room'))
   const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  await room.press({ key: 'decor-mug' })
-  await room.press({ key: 'decor-computer' })
-  await room.press({ key: 'decor-computer' })
+  await room.select({ key: 'decor-mug', value: 'tea' })
+  // The retro CRT opens at Lv 7: picking it names the level and leaves the laptop on the desk.
+  await room.select({ key: 'decor-computer', value: 'crt' })
   await room.unmount()
 
   const after = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect((await after.find({ key: 'decor-mug' }))?.text).toBe('Drink: Turkish tea ▸')
-  // Laptop, monitor, then back to the laptop: the locked CRT is skipped.
-  expect((await after.find({ key: 'decor-computer' }))?.text).toBe('Computer: Laptop ▸')
-  expect(JSON.stringify(await after.drawn())).toContain('B5482A')
+  const drawn = JSON.stringify(await after.drawn())
+  expect(drawn).toContain('B5482A')
+  expect(drawn).toContain('Retro CRT unlocks at Lv 7.')
+  expect(drawn).not.toContain('CDBF9F')
   await after.unmount()
 
   // A new session in the same store finds the same room.
@@ -417,9 +417,10 @@ test('a slot with nothing else unlocked says at which level it opens', async ($,
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await $.command.run(typed('room'))
   const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect((await room.find({ key: 'decor-computer' }))?.text).toBe('Computer: Laptop · Lv 4')
-  expect((await room.find({ key: 'decor-pet' }))?.text).toBe('Pet: No pet · Lv 3')
-  expect((await room.find({ key: 'decor-wall' }))?.text).toContain('▸')
+  const drawn = JSON.stringify(await room.drawn())
+  expect(drawn).toContain('Monitor · Lv 4')
+  expect(drawn).toContain('Cat · Lv 6')
+  expect(drawn).not.toContain('Plum · Lv')
   await room.unmount()
 })
 
@@ -459,4 +460,19 @@ test('the busiest room stays well under the 131072-character drawing limit', () 
   for (const level of [1, 5, 12, 21, 31]) {
     expect(roomAt(new Date(2026, 11, 24, 21, 0), level).length).toBeLessThan(131072 / 2)
   }
+})
+
+test('the badge wall shows what was earned, the three closest, and a count of the rest', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1, badges: ['first-step', 'green-light', 'flow-25'] } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  const wall = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const drawn = JSON.stringify(await wall.drawn())
+  expect(drawn).toContain('First step')
+  expect(drawn).toContain('+9')
+  expect(drawn).not.toContain('Quest master')
+  await wall.unmount()
 })
