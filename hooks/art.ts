@@ -775,14 +775,17 @@ const computerArt = (computer: string, isWorking: boolean) => {
 }
 
 // The wall clock tells the real time: its hands turn once in 12 hours, an hour and a minute.
+// It hangs on the right-hand wall, clear of the window, the plant and the chest.
+const CLOCK_X = 382
+const CLOCK_Y = 26
 const clockArt = () =>
-  '<g transform="translate(186 34)"><g class="pend"><path d="M0 0v6" stroke="#B9874B" stroke-width="1.1"/><circle cy="8" r="2.2" fill="#E7B76B"/></g></g>' +
-  '<rect x="177.5" y="15" width="17" height="20" rx="4" fill="#5B4233" opacity=".55"/>' +
-  '<circle cx="186" cy="24" r="10" fill="#F3E6C8" stroke="#5B4233" stroke-width="2"/>' +
+  `<g transform="translate(${CLOCK_X} ${CLOCK_Y + 10})"><g class="pend"><path d="M0 0v6" stroke="#B9874B" stroke-width="1.1"/><circle cy="8" r="2.2" fill="#E7B76B"/></g></g>` +
+  `<rect x="${CLOCK_X - 8.5}" y="${CLOCK_Y - 9}" width="17" height="20" rx="4" fill="#5B4233" opacity=".55"/>` +
+  `<circle cx="${CLOCK_X}" cy="${CLOCK_Y}" r="10" fill="#F3E6C8" stroke="#5B4233" stroke-width="2"/>` +
   [0, 90, 180, 270]
-    .map(a => `<path d="M186 15.8v2.2" stroke="#5B4233" stroke-width="1.4" stroke-linecap="round" transform="rotate(${a} 186 24)"/>`)
+    .map(a => `<path d="M${CLOCK_X} ${CLOCK_Y - 8.2}v2.2" stroke="#5B4233" stroke-width="1.4" stroke-linecap="round" transform="rotate(${a} ${CLOCK_X} ${CLOCK_Y})"/>`)
     .join('') +
-  '<g transform="translate(186 24)">' +
+  `<g transform="translate(${CLOCK_X} ${CLOCK_Y})">` +
   `<g class="hh"><path d="M0 1V-5" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/></g>` +
   `<g class="mh"><path d="M0 1.2V-7.8" stroke="${INK}" stroke-width="1.5" stroke-linecap="round"/></g>` +
   '<g class="sh"><path d="M0 1.6V-8.2" stroke="#C4694E" stroke-width=".7" stroke-linecap="round"/></g>' +

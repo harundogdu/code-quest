@@ -27,11 +27,21 @@ In the desktop app, where `/plugin` does not run: click + next to the prompt box
 
 Built and tested on Claude Code 2.1.336. It draws in the terminal, in VS Code and in the desktop app.
 
+## Update
+
+```
+claude plugin update code-quest
+```
+
+Then run `/reload-plugins` in an open session, or start a new one.
+
 ## What you get
 
+- **The band.** Above the prompt: the room, your level, an XP bar, and one quiet line with your streak, combo and
+  today's XP. Buttons open the quests, badges, room and ranks panels; press an open one again to close it.
 - **The room.**
   - The window follows your local time: dawn, midday sun, dusk, then a night sky with stars.
-  - The wall clock tells the real time.
+  - A clock on the right-hand wall tells the real time.
   - Lanterns light up for the badges you earn, flowers bloom for finished quests, and a chest waits on the desk.
   - In December the lanterns turn red and green, snow falls outside the window and your companion wears a scarf,
     until Twelfth Night.
@@ -44,7 +54,9 @@ Built and tested on Claude Code 2.1.336. It draws in the terminal, in VS Code an
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
 - **Daily quests.** Three a day. Claim their XP from the band once they are done.
 - **Badges.** Fifteen of them, from your first green test to a ten-day streak. The wall shows the ones you earned
-  and the three you are closest to.
+  and the three you are closest to, with a ring for how far along you are.
+
+  ![The badge wall: three earned medals, three in progress and nine more to go](docs/badges.png)
 - **Daily chest.** Open it once a day for a handful of bonus XP.
 
 ## Commands
