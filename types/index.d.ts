@@ -87,6 +87,8 @@ declare module 'claude-code' {
       board: Board | null
       note: string
       decor: Decor
+      /** Which part of the room the picker changes: a key of Decor. */
+      decorSlot: string
       visiting: string
       tick: number
       crew: Crew

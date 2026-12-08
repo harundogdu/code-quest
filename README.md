@@ -68,7 +68,8 @@ what the new one saved.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - `/quest room` gives you a picker for the wall, desk, computer, light, drink, plant and pet.
+  - `/quest room` opens the room panel: pick a part (wall, desk, computer, light, drink, plant or pet), then one of
+    its unlocked choices. The next choice to unlock is named beside it.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
 - **Visiting friends.** "Copy room code" in the room panel, or `/quest room code`, gives you a short code like
   `cq1320300020iep`. A friend pastes it into their room panel, or runs `/quest visit <code>`, and sees your room in

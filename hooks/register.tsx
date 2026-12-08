@@ -199,6 +199,7 @@ const seat = atom({ plugin: 'code-quest', key: 'seat' } as const, null as Seat |
 const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Board | null)
 const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
 const decor = atom({ plugin: 'code-quest', key: 'decor' } as const, DEFAULT_DECOR as Decor)
+const decorSlot = atom({ plugin: 'code-quest', key: 'decorSlot' } as const, 'wall')
 // The room code of a friend's room being visited, for this session only; '' at home.
 const visiting = atom({ plugin: 'code-quest', key: 'visiting' } as const, '')
 // Bumped every few minutes so the band redraws and the room's clock is drawn afresh.
@@ -1887,28 +1888,45 @@ export const register: Register = on => {
           </Box>
         )
     } else if (open === 'room') {
-      // Each picker carries its own label, so they flow as one wrapping row: no label rows, no fixed columns
-      // that overflow when a picker is wider than its cell.
-      const pickers = DECOR.map(entry => (
-        <Select
-          key={`decor-${entry.slot}`}
-          label={entry.label}
-          options={entry.options.map(option => ({
-            value: option.id,
-            label: option.level <= v.level ? option.name : `${option.name} · Lv ${option.level}`,
-          }))}
-          value={room[entry.slot]}
-          onSelect={value => {
-            void guarded($, () => pickDecor($, entry.slot, value, v.level))()
-          }}
-        />
-      ))
+      // One part of the room at a time: which part, then its unlocked choices. A locked choice is not offered,
+      // so a pick never shows something the room is not wearing; the next one to unlock is named beside it.
+      const held = await read($, decorSlot)
+      const entry = DECOR.find(item => item.slot === held) ?? DECOR[0]
+      const unlocked = entry?.options.filter(option => option.level <= v.level) ?? []
+      const coming = entry?.options.filter(option => option.level > v.level).sort((a, b) => a.level - b.level)[0]
       panel = (
-        <Box flexDirection="column" gap={hasArt ? 1 : 0}>
-          <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={hasArt ? 1 : 0}>
-            {pickers}
+        <Box flexDirection="column">
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Box width="30%">
+              <Select
+                key="decor-slot"
+                label="Change"
+                options={DECOR.map(item => ({ value: item.slot, label: item.label }))}
+                value={entry?.slot}
+                onSelect={value => {
+                  void guarded($, () => update($, decorSlot, () => value))()
+                }}
+              />
+            </Box>
+            {entry !== undefined && (
+              <Box width="30%">
+                <Select
+                  key={`decor-${entry.slot}`}
+                  options={unlocked.map(option => ({ value: option.id, label: option.name }))}
+                  value={room[entry.slot]}
+                  onSelect={value => {
+                    void guarded($, () => pickDecor($, entry.slot, value, v.level))()
+                  }}
+                />
+              </Box>
+            )}
+            <Box flexGrow={1} flexShrink={1}>
+              <Text dimColor wrap="truncate-end">
+                {coming === undefined ? 'All unlocked' : `Next: ${coming.name} at Lv ${coming.level}`}
+              </Text>
+            </Box>
           </Box>
-          {/* The pickers already name the level each locked choice needs, so this row is for friends. */}
+          {/* The row for friends: your code out, theirs in. */}
           <Box flexDirection="row" alignItems="center" gap={1}>
             <Button key="copy-room" label="Copy room code" onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
             <Box flexGrow={1}>
