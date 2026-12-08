@@ -211,3 +211,7 @@ node -e "import('./hooks/art.ts').then(art => require('fs').writeFileSync('chest
 For anything bigger than a fix, open an issue first, so we can agree on it before you build it. Keep one change to a
 pull request. For anything visual, add a screenshot, from the terminal and from VS Code or the desktop app if you
 can.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
