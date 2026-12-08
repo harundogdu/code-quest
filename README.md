@@ -1,8 +1,9 @@
 # Code Quest
 
 A cozy little room above your Claude Code prompt. You earn XP for the work you already do: turns, edits, green
-tests, commits, pushes, PRs and builds. Your companion grows as you level up, and there are daily quests, a badge
-wall and a daily chest. A leaderboard is there if you want to compare with friends.
+tests, commits, pushes, PRs and builds. Your companion grows as you level up. There are daily quests, rest days that
+carry your streak over a missed day, a badge wall, a daily chest, and a sky outside the window that everyone shares.
+A leaderboard is there if you want to compare with friends.
 
 ![Four Code Quest rooms at different hours and levels](docs/preview.png)
 
@@ -53,13 +54,13 @@ Then run `/reload-plugins` in an open session, or start a new one.
 
   ![Four rooms with a comet, the northern lights, a rainbow and the Geminids](docs/sky.png)
 - **The companion.**
-  - It grows from Egg to Sprout, Bot, Drake and finally Legend.
+  - It starts as an Egg and grows into a Sprout at Lv 5, a Bot at Lv 12, a Drake at Lv 21 and a Legend at Lv 30.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
   - `/quest room` gives you a picker for the wall, desk, computer, light, drink, plant and pet.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
-- **Daily quests.** Three a day. Claim their XP from the band once they are done.
+- **Daily quests.** Three a day, the same three for everyone. Claim their XP from the band once they are done.
 - **Rest days.** Claim all three quests in a day to bank a rest day, up to two. When you miss a day, a banked rest
   day covers it and your streak goes on. A gap longer than your rest days starts the streak again, and you keep the
   rest days for the next one.
@@ -70,6 +71,30 @@ Then run `/reload-plugins` in an open session, or start a new one.
 
   ![The badge wall: three earned medals, three in progress and nine more to go](docs/badges.png)
 - **Daily chest.** Open it once a day for a handful of bonus XP.
+
+## How XP works
+
+| What you do | XP |
+| --- | --- |
+| Finish a turn | 5 |
+| Make a tool call | 1, or 2 for a shell command, 4 for an edit, 5 for a subagent |
+| Run the tests (`yarn test`, `npx vitest`, `pytest`, `dotnet test` and the like) | +15 |
+| Commit | +20 |
+| Push | +10 |
+| Build (`yarn build`, `dotnet build`, `tsc -p`) | +10 |
+| Open a pull request (`gh pr create`, `az repos pr create`) | +40 |
+| Earn a badge | +25 |
+| Claim a quest | 25 to 60 |
+| Open the daily chest | 10 to 50 |
+
+- **Combo.** Every ten tool calls in a row without an error add 10% to their XP, up to double. A failed call earns
+  nothing and starts the combo again.
+- **Only what runs counts.** A command earns its bonus only when it really runs and succeeds. Mentioning it
+  (`cat jest.config.js`, `echo "git commit"`) or asking for `--help` earns nothing. A failing test earns nothing
+  either, but making it pass in the same session earns the Red to green badge.
+- **Levels.** Each level takes 50 XP more than the one before: 100 XP from Lv 1 to 2, 150 from Lv 2 to 3, and so on.
+  Titles run from Intern to Legend at Lv 30.
+- **Streak.** Any day you work with Claude counts.
 
 ## Commands
 
