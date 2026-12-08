@@ -351,6 +351,27 @@ const mix = (from: string, to: string, t: number) =>
     .map(i => Math.round(parseInt(from.slice(i, i + 2), 16) * (1 - t) + parseInt(to.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0'))
     .join('')
 
+// Where each body's head starts (the nightcap's band) and how wide it is just under the mouth
+// (the scarf), in the body's own 64-unit drawing.
+const WEAR: Record<string, readonly [number, number]> = { Egg: [20, 13.3], Sprout: [25, 15.8], Bot: [24, 18.3] }
+
+// A nightcap, worn from midnight to six in the morning: its tip droops left, away from the z's.
+const nightcapArt = (band: number) =>
+  '<g class="cap">' +
+  `<path d="M21 ${band - 1}C21 ${band - 12} 28 ${band - 15} 36 ${band - 13}C30 ${band - 13} 20 ${band - 11} 13 ${band - 4}L16 ${band - 2}` +
+  `C22 ${band - 7} 28 ${band - 7} 30 ${band - 4}C36 ${band - 9} 42 ${band - 7} 43 ${band - 1}z" fill="#6C8EE0" stroke="#3E5BA8" stroke-width=".9" stroke-linejoin="round"/>` +
+  `<rect x="19.5" y="${band - 2}" width="25" height="4.2" rx="2.1" fill="#EEF2FA" stroke="#B9C3D8" stroke-width=".6"/>` +
+  `<circle cx="13.5" cy="${band - 2.5}" r="2.8" fill="#EEF2FA" stroke="#B9C3D8" stroke-width=".6"/>` +
+  '</g>'
+
+// A winter scarf under the mouth, its loose end swaying.
+const scarfArt = (half: number) =>
+  `<g class="scarf"><path d="M${32 + half - 8} 50l1.2 10.5h4.6l.6-10.5z" fill="#B83C33"/>` +
+  `<path d="M${32 + half - 6.8} 57.6h4.8" stroke="#F2E6D8" stroke-width="1.1"/>` +
+  `<path d="M${32 + half - 6.4} 60.6v1.6M${32 + half - 4.4} 60.6v1.6M${32 + half - 2.4} 60.6v1.6" stroke="#F2E6D8" stroke-width=".7" stroke-linecap="round"/></g>` +
+  `<rect x="${32 - half}" y="47.6" width="${half * 2}" height="4.6" rx="2.3" fill="#C8453B"/>` +
+  `<path d="M${32 - half + 4} 49.9h${half * 2 - 8}" stroke="#F2E6D8" stroke-width=".8" stroke-dasharray="2.4 2.4" opacity=".8"/>`
+
 const SLEEP_AFTER_MS = 10 * 60 * 1000
 
 const KEYFRAMES =
@@ -397,6 +418,7 @@ const KEYFRAMES =
   '@keyframes lit{0%,20%{opacity:1}30%,70%{opacity:.35}80%,100%{opacity:1}}' +
   '@keyframes clouds{0%,18%{opacity:.1}28%,72%{opacity:.7}82%,100%{opacity:.1}}' +
   '@keyframes bulb{0%,100%{opacity:.8}50%{opacity:1}}' +
+  '@keyframes cap{0%,24.9%{opacity:1}25%,100%{opacity:0}}' +
   '@keyframes snow{from{transform:translate(0,-8px)}to{transform:translate(4px,66px)}}'
 
 type FaceName = 'idle' | 'sleep' | 'cheer' | 'sad' | 'work'
@@ -807,7 +829,8 @@ export const nookSvg = (n: Nook) => {
     `.shoot{animation:${loop('shoot', 41, 'ease-out')}}` +
     `.fly{animation:${loop('wander', 9.5)}}.fly2{animation:${loop('wander', 11, 'ease-in-out', 4.7)}}` +
     `.rain{animation:${loop('rain', 1.6, 'linear')}}.r2{animation-delay:${lock(1.6, 0.5)}}.r3{animation-delay:${lock(1.6, 1.1)}}` +
-    `.halo{animation:${loop('halo', 4.5)}}` +
+    `.halo{animation:${loop('halo', 4.5)}}.cap{animation:${daily('cap')}}` +
+    `.scarf{transform-box:fill-box;transform-origin:50% 0;animation:${loop('sway', 6.5)}}` +
     `.curtain{transform-box:fill-box;transform-origin:50% 0;animation:${loop('sway', 11)}}.curtain2{animation:${loop('sway', 13, 'ease-in-out', 5)}}` +
     `.flame{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('flicker', 2.6)}}` +
     `.blob{animation:${loop('lava', 9)}}.blob2{animation:${loop('lava', 12, 'ease-in-out', 4)}}` +
@@ -867,10 +890,12 @@ export const nookSvg = (n: Nook) => {
       ? `<path class="spark" d="${star(9, 16, 4)}" fill="#FFC94D"/><path class="spark" d="${star(56, 12, 3.5)}" fill="#FFC94D"/>` +
         `<path class="spark" d="${star(55, 30, 3)}" fill="#FFC94D"/>`
       : ''
+  const [capBand, scarfHalf] = WEAR[stage.name] ?? [25, 15.1]
+  const wear = (isWinter ? scarfArt(scarfHalf) : '') + nightcapArt(capBand)
   const mascot =
     `<ellipse cx="${CX}" cy="77" rx="25" ry="1.8" fill="#000" opacity=".3"/>` +
     `<ellipse cx="${CX}" cy="74.6" rx="22" ry="3.4" fill="#8A4B5E"/><ellipse cx="${CX}" cy="73.6" rx="17" ry="1.8" fill="#A35E72" opacity=".8"/>` +
-    `<g transform="translate(${CX - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="b">${bodyOf(stage)}${faces}</g></g>${sparkles}</g>`
+    `<g transform="translate(${CX - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="b">${bodyOf(stage)}${faces}${wear}</g></g>${sparkles}</g>`
   const working = n.isWorking
     ? `<rect x="${CX - 20}" y="70.5" width="40" height="5.5" rx="1.6" fill="#2B3140" stroke="#3E4658" stroke-width=".8"/>` +
       `<path d="M${CX - 17} 73h34" stroke="#5A6378" stroke-width="1.2" stroke-dasharray="2 1.2"/>` +

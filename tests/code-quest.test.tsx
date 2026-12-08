@@ -445,6 +445,14 @@ test('snow falls from December to Twelfth Night and not in summer', () => {
   expect(roomAt(new Date(2026, 11, 1, 12, 0))).toContain('animation:snow')
   expect(roomAt(new Date(2027, 0, 6, 23, 0))).toContain('animation:snow')
   expect(roomAt(new Date(2027, 0, 7, 0, 30))).not.toContain('animation:snow')
+  expect(roomAt(new Date(2026, 11, 8, 12, 0))).toContain('class="scarf"')
+  expect(roomAt(new Date(2026, 6, 15, 12, 0))).not.toContain('class="scarf"')
+})
+
+test('the nightcap goes on at midnight and comes off at six, by the local clock', () => {
+  // 00:30 is 1800 s into the day: the cap's 24-hour animation stands 1800 s in, inside its first quarter.
+  expect(roomAt(new Date(2026, 6, 15, 0, 30))).toContain('.cap{animation:cap 86400s linear -1800.00s')
+  expect(roomAt(new Date(2026, 6, 15, 0, 30))).toContain('@keyframes cap{0%,24.9%{opacity:1}25%,100%{opacity:0}}')
 })
 
 test('the busiest room stays well under the 131072-character drawing limit', () => {

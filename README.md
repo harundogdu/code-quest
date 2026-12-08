@@ -33,10 +33,12 @@ Built and tested on Claude Code 2.1.336. It draws in the terminal, in VS Code an
   - The window follows your local time: dawn, midday sun, dusk, then a night sky with stars.
   - The wall clock tells the real time.
   - Lanterns light up for the badges you earn, flowers bloom for finished quests, and a chest waits on the desk.
-  - In December the lanterns turn red and green, and snow falls outside the window until Twelfth Night.
+  - In December the lanterns turn red and green, snow falls outside the window and your companion wears a scarf,
+    until Twelfth Night.
 - **The companion.**
   - It grows from Egg to Sprout, Bot, Drake and finally Legend.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
+  - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
   - `/quest room` lets you change the wall, desk, computer, light, drink, plant and pet.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
