@@ -200,6 +200,7 @@ const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Boar
 const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
 const decor = atom({ plugin: 'code-quest', key: 'decor' } as const, DEFAULT_DECOR as Decor)
 const decorSlot = atom({ plugin: 'code-quest', key: 'decorSlot' } as const, 'wall')
+const isVisitOpen = atom({ plugin: 'code-quest', key: 'isVisitOpen' } as const, false)
 // The room code of a friend's room being visited, for this session only; '' at home.
 const visiting = atom({ plugin: 'code-quest', key: 'visiting' } as const, '')
 // Bumped every few minutes so the band redraws and the room's clock is drawn afresh.
@@ -1672,7 +1673,7 @@ export const register: Register = on => {
     const joined = await read($, seat)
     const isRoomy = e.props.bodyColumns >= 64
     const hasArt = e.surface !== 'terminal'
-    const { Box, Button, Input, Progress, Select, Text } = $.ui.resolve(e)
+    const { Box, Button, Input, Progress, Text } = $.ui.resolve(e)
     const art = (source: string, alt: string, width?: number, height?: number): RenderElement | null => {
       if (!hasArt) {
         return null
@@ -1888,62 +1889,66 @@ export const register: Register = on => {
           </Box>
         )
     } else if (open === 'room') {
-      // One part of the room at a time: which part, then its unlocked choices. A locked choice is not offered,
-      // so a pick never shows something the room is not wearing; the next one to unlock is named beside it.
+      // One part of the room at a time, as buttons: the parts on top, that part's choices under them. A locked
+      // choice stays dim and, pressed, says the level it opens at. The friend's code field opens on request.
       const held = await read($, decorSlot)
       const entry = DECOR.find(item => item.slot === held) ?? DECOR[0]
-      const unlocked = entry?.options.filter(option => option.level <= v.level) ?? []
-      const coming = entry?.options.filter(option => option.level > v.level).sort((a, b) => a.level - b.level)[0]
+      const isAsking = await read($, isVisitOpen)
       panel = (
         <Box flexDirection="column">
-          <Box flexDirection="row" alignItems="center" gap={1}>
-            <Box width="30%">
-              <Select
-                key="decor-slot"
-                label="Change"
-                options={DECOR.map(item => ({ value: item.slot, label: item.label }))}
-                value={entry?.slot}
-                onSelect={value => {
-                  void guarded($, () => update($, decorSlot, () => value))()
-                }}
+          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+            {DECOR.map(item => (
+              <Button
+                key={`decor-part-${item.slot}`}
+                label={item.label}
+                variant={item.slot === entry?.slot ? 'primary' : undefined}
+                dimColor={item.slot !== entry?.slot}
+                onPress={guarded($, () => update($, decorSlot, () => item.slot))}
               />
-            </Box>
-            {entry !== undefined && (
-              <Box width="30%">
-                <Select
-                  key={`decor-${entry.slot}`}
-                  options={unlocked.map(option => ({ value: option.id, label: option.name }))}
-                  value={room[entry.slot]}
-                  onSelect={value => {
-                    void guarded($, () => pickDecor($, entry.slot, value, v.level))()
-                  }}
-                />
-              </Box>
-            )}
-            <Box flexGrow={1} flexShrink={1}>
-              <Text dimColor wrap="truncate-end">
-                {coming === undefined ? 'All unlocked' : `Next: ${coming.name} at Lv ${coming.level}`}
-              </Text>
-            </Box>
-          </Box>
-          {/* The row for friends: your code out, theirs in. */}
-          <Box flexDirection="row" alignItems="center" gap={1}>
+            ))}
+            <Box flexGrow={1} />
             <Button key="copy-room" label="Copy room code" onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
-            <Box flexGrow={1}>
-              <Input
-                key="visit-code"
-                placeholder="A friend's room code"
-                submitLabel="Visit"
-                onSubmit={value =>
-                  void guarded($, async () => {
-                    const answer = await startVisit($, value)
-                    // On a visit the band says so itself; only a code that failed needs a word.
-                    await update($, note, () => (answer.isVisiting ? '' : answer.text))
-                  })()
-                }
-              />
-            </Box>
+            <Button
+              key="visit-open"
+              label={isAsking ? 'Cancel visit' : 'Visit a friend'}
+              dimColor={isAsking}
+              onPress={guarded($, () => update($, isVisitOpen, was => !was))}
+            />
           </Box>
+          {isAsking ? (
+            <Input
+              key="visit-code"
+              placeholder="Paste a friend's room code"
+              submitLabel="Visit"
+              onSubmit={value =>
+                void guarded($, async () => {
+                  const answer = await startVisit($, value)
+                  // On a visit the band says so itself; only a code that failed needs a word.
+                  await update($, note, () => (answer.isVisiting ? '' : answer.text))
+                  await update($, isVisitOpen, () => !answer.isVisiting)
+                })()
+              }
+            />
+          ) : (
+            entry !== undefined && (
+              <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+                {entry.options.map(option => {
+                  const isWorn = room[entry.slot] === option.id
+                  const isLocked = option.level > v.level
+
+                  return (
+                    <Button
+                      key={`decor-${entry.slot}-${option.id}`}
+                      label={isLocked ? `${option.name} · Lv ${option.level}` : isWorn ? `✓ ${option.name}` : option.name}
+                      variant={isWorn ? 'primary' : undefined}
+                      dimColor={isLocked}
+                      onPress={guarded($, () => pickDecor($, entry.slot, option.id, v.level))}
+                    />
+                  )
+                })}
+              </Box>
+            )
+          )}
         </Box>
       )
     } else if (open === 'chest' && !v.isChestReady) {

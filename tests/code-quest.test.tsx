@@ -419,17 +419,18 @@ test('the room tells the real time, types while Claude works, and keeps the chos
 
   await $.command.run(typed('room'))
   const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  await room.select({ key: 'decor-slot', value: 'mug' })
-  await room.select({ key: 'decor-mug', value: 'tea' })
-  // The retro CRT opens at Lv 7: it is not offered yet, only named as the next to unlock.
-  await room.select({ key: 'decor-slot', value: 'computer' })
+  await room.press({ key: 'decor-part-mug' })
+  await room.press({ key: 'decor-mug-tea' })
+  // The retro CRT opens at Lv 7: pressing it names the level and leaves the laptop on the desk.
+  await room.press({ key: 'decor-part-computer' })
+  await room.press({ key: 'decor-computer-crt' })
   await room.unmount()
 
   const after = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const drawn = JSON.stringify(await after.drawn())
   expect(drawn).toContain('B5482A')
-  expect(drawn).toContain('Next: Retro CRT at Lv 7')
-  expect(drawn).not.toContain('"value":"crt"')
+  expect(drawn).toContain('Retro CRT unlocks at Lv 7.')
+  expect(drawn).toContain('✓ Laptop')
   expect(drawn).not.toContain('CDBF9F')
   await after.unmount()
 
@@ -446,14 +447,12 @@ test('a slot with nothing else unlocked says at which level it opens', async ($,
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await $.command.run(typed('room'))
   const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(JSON.stringify(await room.drawn())).toContain('All unlocked')
-  await room.select({ key: 'decor-slot', value: 'computer' })
-  expect(JSON.stringify(await room.drawn())).toContain('Next: Monitor at Lv 4')
-  await room.select({ key: 'decor-slot', value: 'pet' })
-  const pets = JSON.stringify((await room.find({ type: 'Select', key: 'decor-pet' }))?.props)
-  expect(pets).toContain('"value":"none"')
-  expect(pets).not.toContain('"value":"fish"')
-  expect(JSON.stringify(await room.drawn())).toContain('Next: Goldfish at Lv 3')
+  expect(JSON.stringify(await room.drawn())).not.toContain('Plum · Lv')
+  await room.press({ key: 'decor-part-computer' })
+  expect((await room.find({ type: 'Button', key: 'decor-computer-monitor' }))?.props.label).toBe('Monitor · Lv 4')
+  await room.press({ key: 'decor-part-pet' })
+  expect((await room.find({ type: 'Button', key: 'decor-pet-none' }))?.props.label).toBe('✓ No pet')
+  expect((await room.find({ type: 'Button', key: 'decor-pet-fish' }))?.props.label).toBe('Goldfish · Lv 3')
   await room.unmount()
 })
 
@@ -886,12 +885,12 @@ test('visiting a friend shows their room for this session only, and the next pro
   expect(mine).toBeDefined()
   await $.command.run(typed('room'))
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await band.find({ type: 'Select', key: 'decor-slot' })).toBeDefined()
+  expect(await band.find({ type: 'Button', key: 'decor-part-wall' })).toBeDefined()
 
   const friend = roomCodeOf({ level: 25, decor: { ...DEFAULT_DECOR, computer: 'holo', pet: 'cat' }, keepsakes: ['moon'], finds: ['egg'] })
   expect((await $.command.run(typed(`visit ${friend}`))).text).toContain("Visiting a friend's room: Drake · Holo panel · Cat · 2 keepsakes")
   expect(await band.find({ type: 'Text', text: /^Visiting a friend's room/ })).toBeDefined()
-  expect(await band.find({ type: 'Select', key: 'decor-slot' })).toBeUndefined()
+  expect(await band.find({ type: 'Button', key: 'decor-part-wall' })).toBeUndefined()
   const away = await band.find({ type: 'Svg' })
   expect(String(away?.props.alt)).toContain("A friend's room")
 
@@ -899,14 +898,18 @@ test('visiting a friend shows their room for this session only, and the next pro
   expect(await band.find({ type: 'Text', text: /^Visiting/ })).toBeUndefined()
   expect(String((await band.find({ type: 'Svg' }))?.props.alt)).toContain('The Lantern Nook')
 
-  // Pasted into the room panel, then the next prompt.
+  // Pasted into the room panel's field, which opens on request, then the next prompt.
+  expect(await band.find({ type: 'Input', key: 'visit-code' })).toBeUndefined()
+  await band.press({ key: 'visit-open' })
   await band.input({ key: 'visit-code', text: friend })
   expect(await band.find({ type: 'Text', text: /^Visiting/ })).toBeDefined()
   await $.turn.start({ text: 'back to work', turnId: 't1' })
   expect(await band.find({ type: 'Text', text: /^Visiting/ })).toBeUndefined()
 
-  // A bad code says so, and nothing of the visitor's own room changed.
+  // A bad code says so and leaves the field open, and nothing of the visitor's own room changed.
+  await band.press({ key: 'visit-open' })
   await band.input({ key: 'visit-code', text: 'not a code' })
+  expect(await band.find({ type: 'Input', key: 'visit-code' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: /does not look like a room code/ })).toBeDefined()
   expect((await $.command.run(typed('visit cq9abcdefghijkl'))).text).toContain('newer Code Quest')
   expect((await $.command.run(typed('room code'))).text).toContain(mine ?? 'missing')

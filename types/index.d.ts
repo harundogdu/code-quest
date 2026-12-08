@@ -89,6 +89,8 @@ declare module 'claude-code' {
       decor: Decor
       /** Which part of the room the picker changes: a key of Decor. */
       decorSlot: string
+      /** The room panel's field for a friend's code is open. */
+      isVisitOpen: boolean
       visiting: string
       tick: number
       crew: Crew

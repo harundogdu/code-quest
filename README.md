@@ -68,12 +68,13 @@ what the new one saved.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - `/quest room` opens the room panel: pick a part (wall, desk, computer, light, drink, plant or pet), then one of
-    its unlocked choices. The next choice to unlock is named beside it.
+  - `/quest room` opens the room panel: press a part (wall, desk, computer, light, drink, plant or pet), then one of
+    its choices. A locked choice shows the level it opens at.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
 - **Visiting friends.** "Copy room code" in the room panel, or `/quest room code`, gives you a short code like
-  `cq1320300020iep`. A friend pastes it into their room panel, or runs `/quest visit <code>`, and sees your room in
-  their band until they press Back home or send their next prompt. Nothing of theirs is changed or saved.
+  `cq1320300020iep`. A friend presses "Visit a friend" in their room panel and pastes it, or runs
+  `/quest visit <code>`, and sees your room in their band until they press Back home or send their next prompt.
+  Nothing of theirs is changed or saved.
 - **Daily quests.** Three a day, the same three for everyone. Once any are done, one button in the quests panel
   claims them all.
 - **Rest days.** Claim all three quests in a day to bank a rest day, up to two. When you miss a day, a banked rest
