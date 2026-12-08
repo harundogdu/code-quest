@@ -1,13 +1,14 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderElement, RenderSurface, TurnCompleteInput } from 'claude-code'
+import type { AgentInfo, EngineInterface, Register, RenderElement, RenderSurface, TurnCompleteInput } from 'claude-code'
 
 import {
   DECOR,
   DEFAULT_DECOR,
   FINDS,
   GOLD,
-  RARITY_COLOR,
+  MAX_HELPERS,
   MOTION_OFF,
+  RARITY_COLOR,
   celebrationSvg,
   chestSvg,
   findOf,
@@ -21,7 +22,7 @@ import {
   toFinds,
 } from './art'
 import type { Nook, Rarity, SkyEvent, Slot } from './art'
-import type { Board, BoardRow, Counts, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
+import type { Board, BoardRow, Counts, Crew, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
 
 // ---------------------------------------------------------------- rules
 
@@ -188,6 +189,8 @@ const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
 const decor = atom({ plugin: 'code-quest', key: 'decor' } as const, DEFAULT_DECOR as Decor)
 // Bumped every few minutes so the band redraws and the room's clock is drawn afresh.
 const tick = atom({ plugin: 'code-quest', key: 'tick' } as const, 0)
+const EMPTY_CREW: Crew = { rows: [], done: 0, stopped: 0 }
+const crew = atom({ plugin: 'code-quest', key: 'crew' } as const, EMPTY_CREW)
 const recaps = { plugin: 'code-quest', key: 'recaps' } as const
 
 const STORE_KEY = 'profile'
@@ -1278,6 +1281,56 @@ const sceneOf = (input: Nook) => {
 
 let ticker: { cancel: () => void } | undefined
 
+// ---------------------------------------------------------------- the crew
+
+const CREW_ROWS = 3
+const CREW_LABEL_MAX = 120
+const CREW_REFRESH_MS = 3000
+const CREW_TICK_MS = 60_000
+const AT_WORK: ReadonlySet<AgentInfo['status']> = new Set(['pending', 'running', 'waiting'])
+
+let crewAt = 0
+let crewTicker: { cancel: () => void } | undefined
+
+// The label is a model's progress summary: its first line is enough for one row.
+const labelOf = (agent: AgentInfo) => {
+  const line = agent.label.split('\n').find(part => part.trim() !== '')?.trim() ?? ''
+
+  return (line === '' ? agent.description : line).slice(0, CREW_LABEL_MAX)
+}
+
+const elapsedOf = (minutes: number) => (minutes < 1 ? '<1m' : minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`)
+
+// Only watches: reads the session's agents and keeps what the strip shows. The atom is written
+// only when that changed, so the band redraws when a status, a label or a whole minute moves.
+const refreshCrew = async ($: EngineInterface, isForced = false) => {
+  const now = await $.clock.now()
+  if (!isForced && now - crewAt < CREW_REFRESH_MS) {
+    return
+  }
+  crewAt = now
+  const agents = await $.agent.list()
+  const working = agents.filter(agent => AT_WORK.has(agent.status)).sort((a, b) => a.startTime - b.startTime)
+  const seen: Crew =
+    working.length === 0
+      ? EMPTY_CREW
+      : {
+          rows: working.map(agent => ({
+            id: agent.id,
+            // A teammate is known by its name in the team; a subagent by its type.
+            type: agent.kind === 'in_process_teammate' ? (agent.name ?? agent.type) : agent.type,
+            label: labelOf(agent),
+            isRunning: agent.status === 'running',
+            minutes: Math.max(0, Math.floor((now - agent.startTime) / 60_000)),
+          })),
+          done: agents.filter(agent => agent.status === 'completed').length,
+          stopped: agents.filter(agent => agent.status === 'failed' || agent.status === 'killed').length,
+        }
+  if (JSON.stringify(await read($, crew)) !== JSON.stringify(seen)) {
+    await update($, crew, () => seen)
+  }
+}
+
 // ---------------------------------------------------------------- the band
 
 const MEDALS = ['🥇', '🥈', '🥉']
@@ -1303,6 +1356,14 @@ export const register: Register = on => {
       ticker = $.clock.every(SCENE_MAX_AGE_MS, () => {
         update($, tick, n => n + 1).catch(() => undefined)
       })
+      // While agents work, their minutes move and a finish no hook saw still clears the strip.
+      crewTicker?.cancel()
+      crewTicker = $.clock.every(CREW_TICK_MS, () => {
+        read($, crew)
+          .then(seen => (seen.rows.length > 0 ? refreshCrew($, true) : undefined))
+          .catch(() => undefined)
+      })
+      await refreshCrew($, true)
     } catch (error) {
       reportOnce($, error)
     }
@@ -1320,6 +1381,13 @@ export const register: Register = on => {
         await refreshProfile($)
         await loadDecor($)
         await loadFinds($)
+        await refreshCrew($, true)
+      } catch (error) {
+        reportOnce($, error)
+      }
+    } else {
+      try {
+        await refreshCrew($, true)
       } catch (error) {
         reportOnce($, error)
       }
@@ -1341,6 +1409,13 @@ export const register: Register = on => {
         now: await $.clock.now(),
       }
       await settle($, g => settleTool(g, outcome))
+      // A subagent's steps refresh the strip now and then; the main loop's Agent call at once,
+      // as a background agent has just started and a foreground one has just finished.
+      if (e.agentId !== undefined) {
+        await refreshCrew($)
+      } else if (AGENT_TOOLS.has(String(e.tool))) {
+        await refreshCrew($, true)
+      }
     } catch (error) {
       reportOnce($, error)
     }
@@ -1350,12 +1425,14 @@ export const register: Register = on => {
 
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
-    if (e.agentId === undefined) {
-      try {
+    try {
+      if (e.agentId === undefined) {
         await finishTurn($, e)
-      } catch (error) {
-        reportOnce($, error)
+      } else {
+        await refreshCrew($, true)
       }
+    } catch (error) {
+      reportOnce($, error)
     }
 
     return done
@@ -1447,6 +1524,7 @@ export const register: Register = on => {
     const stage = stageOf(v.level)
     const room = await read($, decor)
     const foundNow = toFinds(await read($, finds))
+    const team = await read($, crew)
     await read($, tick)
     const live = (await read($, game)).live
     const scene = sceneOf({
@@ -1463,6 +1541,7 @@ export const register: Register = on => {
       quests: doneCount,
       decor: room,
       finds: foundNow,
+      helpers: Math.min(MAX_HELPERS, team.rows.length),
     })
 
     // The band has little height in an editor, so every panel is a handful of one-line rows.
@@ -1712,12 +1791,45 @@ export const register: Register = on => {
       </Box>
     )
 
+    // The agents at work, one row each, only while there are any: no tab to open, nothing to press.
+    const extra = team.rows.length - CREW_ROWS
+    const tally = [
+      extra > 0 ? `+${extra} more at work` : '',
+      team.done > 0 ? `${team.done} done` : '',
+      team.stopped > 0 ? `${team.stopped} stopped` : '',
+    ]
+      .filter(part => part !== '')
+      .join(' · ')
+    const crewStrip =
+      team.rows.length === 0 ? null : (
+        <Box flexDirection="column">
+          {team.rows.slice(0, CREW_ROWS).map(row => (
+            <Box key={`agent-${row.id}`} flexDirection="row" gap={1}>
+              <Text color={row.isRunning ? 'claude' : undefined} dimColor={!row.isRunning}>
+                {row.isRunning ? '●' : '◌'}
+              </Text>
+              <Text bold>{row.type}</Text>
+              <Box flexGrow={1} flexShrink={1}>
+                <Text dimColor wrap="truncate-end">
+                  {row.isRunning ? row.label : `waiting · ${row.label}`}
+                </Text>
+              </Box>
+              <Text dimColor tabular>
+                {elapsedOf(row.minutes)}
+              </Text>
+            </Box>
+          ))}
+          {tally !== '' && <Text dimColor>{tally}</Text>}
+        </Box>
+      )
+
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
           {art(scene, `The Lantern Nook: your ${stage.name} companion's room`, 300, 72)}
           {status}
         </Box>
+        {crewStrip}
         {said !== '' && <Text color="#E7B76B">{said}</Text>}
         {panel !== null && hasArt ? (
           <Box flexDirection="column" borderStyle="round" borderColor="#39323F" paddingX={1}>

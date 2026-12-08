@@ -452,6 +452,7 @@ export type Nook = {
   quests: number
   decor: Decor
   finds: readonly Find[]
+  helpers: number
 }
 
 const WALLS: Record<string, string> = {
@@ -842,6 +843,28 @@ const flowersArt = (quests: number, lock: Lock) =>
     )
     .join('')
 
+// A little helper bot on the desk for each agent at work, standing between the flowers on the sill.
+const HELPERS = [
+  [242, '#B9C6E4', '#6C7FA8'],
+  [262, '#E6CDB8', '#A27C62'],
+  [282, '#C3E2BE', '#6E9A68'],
+] as const
+export const MAX_HELPERS = HELPERS.length
+
+const helpersArt = (count: number, lock: Lock) =>
+  HELPERS.slice(0, count)
+    .map(
+      ([x, body, line], i) =>
+        `<ellipse cx="${x}" cy="76.4" rx="5" ry="1" fill="#000" opacity=".3"/>` +
+        `<g class="helper" style="animation-delay:${lock(1.6, i * 0.53)}">` +
+        `<rect x="${x - 4}" y="73.4" width="3" height="2.6" rx="1" fill="#4A5266"/><rect x="${x + 1}" y="73.4" width="3" height="2.6" rx="1" fill="#4A5266"/>` +
+        `<path d="M${x} 64.2v-2.6" stroke="${line}" stroke-width=".8"/><circle class="led2" cx="${x}" cy="61" r="1.1" fill="#7FE0C8"/>` +
+        `<rect x="${x - 5}" y="64" width="10" height="9.8" rx="3" fill="${body}" stroke="${line}" stroke-width=".8"/>` +
+        `<rect x="${x - 3.4}" y="66.2" width="6.8" height="4" rx="1.6" fill="#27304A"/>` +
+        `<circle cx="${x - 1.6}" cy="68.2" r=".8" fill="#7FE0C8"/><circle cx="${x + 1.6}" cy="68.2" r=".8" fill="#7FE0C8"/></g>`,
+    )
+    .join('')
+
 const petArt = (pet: string) => {
   if (pet === 'fish') {
     return (
@@ -1117,6 +1140,7 @@ export const nookSvg = (n: Nook) => {
     `.purr{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('breathe', 4.6)}}` +
     `.code{animation:${loop('scroll', 4, 'linear')}}.idlecode{opacity:.35}` +
     `.tap{transform-box:fill-box;animation:${loop('tap', 0.34)}}.tap2{animation:${loop('tap', 0.34, 'ease-in-out', 0.17)}}` +
+    `.helper{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('bob', 1.6)}}.led2{animation:${loop('dots', 1.4)}}` +
     `.dot{animation:${loop('dots', 1.4)}}.dot2{animation-delay:${lock(1.4, 0.47)}}.dot3{animation-delay:${lock(1.4, 0.94)}}` +
     segs
       .map(
@@ -1245,6 +1269,7 @@ export const nookSvg = (n: Nook) => {
     computerArt(n.decor.computer, n.isWorking) +
     mascot +
     working +
+    helpersArt(n.helpers, lock) +
     rims +
     plantArt(n.decor.plant) +
     vignette +

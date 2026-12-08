@@ -60,6 +60,11 @@ export type Board = { period: Period; rows: BoardRow[]; me: BoardRow | null; at:
 
 export type Seat = { id: string; name: string }
 
+// One agent at work as the band shows it: what changes on screen, and nothing else.
+export type CrewRow = { id: string; type: string; label: string; isRunning: boolean; minutes: number }
+
+export type Crew = { rows: CrewRow[]; done: number; stopped: number }
+
 export type Decor = { wall: string; desk: string; computer: string; lamp: string; mug: string; plant: string; pet: string }
 
 declare module 'claude-code' {
@@ -77,6 +82,7 @@ declare module 'claude-code' {
       note: string
       decor: Decor
       tick: number
+      crew: Crew
       recaps: StateFamily<Recap>
     }
   }

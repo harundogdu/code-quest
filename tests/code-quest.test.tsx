@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { On } from 'claude-code'
+import type { AgentInfo, On } from 'claude-code'
 
 import { DEFAULT_DECOR, FINDS, chestSvg, keepsakesOf, moonPhase, nookSvg, skyEventOf } from '../hooks/art'
 
@@ -29,8 +29,9 @@ const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 type Sent = { url: string; method: string; body: string; auth: string }
 
 // Hooks of the test's own stand for the engine beneath the mod; `sent` records every network call.
-const engine = (on: On, placed: string[] = [], sent: Sent[] = [], toasts: string[] = []) => {
+const engine = (on: On, placed: string[] = [], sent: Sent[] = [], toasts: string[] = [], agents: () => AgentInfo[] = () => []) => {
   on('command.register', () => ({ value: { command: 'quest' } }))
+  on('agent.list', () => ({ value: agents() }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
@@ -448,6 +449,7 @@ const roomAt = (when: Date, level = 31) =>
     quests: 3,
     decor: { ...DEFAULT_DECOR, computer: 'dual', lamp: 'paper', pet: 'cat', plant: 'monstera' },
     finds: FINDS.map(find => find.id),
+    helpers: 0,
   })
 
 test('snow falls from December to Twelfth Night and not in summer', () => {
@@ -725,4 +727,71 @@ test('a full collection gets no more finds, and the shelf mixes finds with badge
   expect(room.split('scale(.67)').length - 1).toBe(3)
   expect(chestSvg(20, 'egg')).toContain('class="found"')
   expect(chestSvg(20)).not.toContain('class="found"')
+})
+
+// A subagent as the engine lists it, started some minutes before NOW.
+const agentAt = (id: string, status: AgentInfo['status'], label: string, minutesAgo: number): AgentInfo => ({
+  id,
+  description: `task ${id}`,
+  type: 'Explore',
+  status,
+  kind: 'local_agent',
+  taskStatus: status === 'completed' ? 'completed' : 'running',
+  label,
+  startTime: NOW - minutesAgo * 60_000,
+  cwd: '/',
+  tokenCount: 0,
+  tokenSamples: [],
+  hasRow: true,
+})
+
+test('agents at work show under the room and as helpers in it, and go when they finish', async ($, on) => {
+  let agents: AgentInfo[] = []
+  engine(on, [], [], [], () => agents)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 2, bestStreak: 2 } })
+  const clock = mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: 'Explore' })).toBeUndefined()
+
+  agents = [
+    agentAt('a1', 'running', '\nReading the router\nthen the tests', 3),
+    { ...agentAt('a2', 'waiting', '', 2), type: 'general-purpose' },
+    agentAt('a3', 'running', 'Third', 1),
+    agentAt('a4', 'running', 'Fourth', 1),
+    agentAt('a0', 'completed', 'Earlier', 9),
+  ]
+  await $.turn.start({ text: '', turnId: 's1', agentId: 'a1' })
+  expect(await band.find({ type: 'Text', text: 'Reading the router' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: '3m' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: 'waiting · task a2' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: '+1 more at work · 1 done' })).toBeDefined()
+  const busy = await band.find({ type: 'Svg' })
+  expect(String(busy?.props.source).split('class="helper"').length - 1).toBe(3)
+
+  // The minutes move while they work.
+  await clock.advance(60_000)
+  expect(await band.find({ type: 'Text', text: '4m' })).toBeDefined()
+
+  agents = agents.map(agent => ({ ...agent, status: 'completed' as const, taskStatus: 'completed' as const }))
+  await $.turn.complete({ ...answered('s1'), agentId: 'a1' })
+  expect(await band.find({ type: 'Text', text: 'Reading the router' })).toBeUndefined()
+  const calm = await band.find({ type: 'Svg' })
+  expect(String(calm?.props.source)).not.toContain('class="helper"')
+  await band.unmount()
+})
+
+test('the terminal shows the agents as text', async ($, on) => {
+  const agents = [agentAt('a1', 'running', 'Searching the codebase', 0)]
+  engine(on, [], [], [], () => agents)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await band.find({ type: 'Text', text: 'Searching the codebase' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: '<1m' })).toBeDefined()
+  expect(await band.find({ type: 'Svg' })).toBeUndefined()
+  await band.unmount()
 })
