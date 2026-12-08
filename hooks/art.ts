@@ -1,0 +1,869 @@
+// The pictures: pure functions from slow-changing state to SVG strings, so a redraw of the same
+// state hands the surface the same string and running animations are not restarted.
+import type { Decor, Mood } from '../types'
+
+export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
+// The room's face, sky and clock hands get their state from where each animation stands, so with
+// reduced motion they are held still at that frame instead of switched off.
+const MOTION_HELD = '@media (prefers-reduced-motion:reduce){*{animation-play-state:paused!important}}'
+
+export const EGG = { from: 1, name: 'Egg', light: '#FFF8E8', body: '#EADBB8', line: '#8B7550' } as const
+export const STAGES = [
+  { from: 30, name: 'Legend', light: '#FFE48A', body: '#F2B532', line: '#8A5A08' },
+  { from: 21, name: 'Drake', light: '#FFC38F', body: '#F5833A', line: '#8E3F12' },
+  { from: 12, name: 'Bot', light: '#C3D0FF', body: '#7D93F2', line: '#33449A' },
+  { from: 5, name: 'Sprout', light: '#B8F0C2', body: '#5FC274', line: '#24673A' },
+  EGG,
+] as const
+export type Stage = (typeof STAGES)[number]
+
+export const stageOf = (level: number): Stage => STAGES.find(stage => level >= stage.from) ?? EGG
+
+export const star = (x: number, y: number, r: number) => {
+  const k = r * 0.3
+
+  return `M${x} ${y - r}L${x + k} ${y - k}L${x + r} ${y}L${x + k} ${y + k}L${x} ${y + r}L${x - k} ${y + k}L${x - r} ${y}L${x - k} ${y - k}Z`
+}
+
+export const INK = '#2B2118'
+
+export const bodyOf = (stage: Stage) => {
+  const fill = 'url(#mb)'
+  const stroke = `stroke="${stage.line}" stroke-width="1.6"`
+  const cheeks = '<ellipse cx="20.5" cy="41" rx="2.6" ry="1.6" fill="#FF8FA3" opacity=".55"/>' +
+    '<ellipse cx="43.5" cy="41" rx="2.6" ry="1.6" fill="#FF8FA3" opacity=".55"/>'
+  switch (stage.name) {
+    case 'Egg':
+      return (
+        `<ellipse cx="32" cy="36" rx="16" ry="20" fill="${fill}" ${stroke}/>` +
+        `<path d="M17 28l5 3.5 4.5-4 5 4.5 5-4.5 4.5 4 5-3.5" fill="none" ${stroke} stroke-linejoin="round"/>` +
+        cheeks
+      )
+    case 'Sprout':
+      return (
+        `<g class="leaf"><path d="M32 23v-7" ${stroke}/>` +
+        `<path d="M32 17c-2-6-9-7-12-5 2 5 8 7 12 5zM32 16c3-5 9-6 11-3-2 4-8 5-11 3z" fill="#7FD98F" ${stroke}/></g>` +
+        `<ellipse cx="32" cy="39" rx="19" ry="16" fill="${fill}" ${stroke}/>` +
+        cheeks
+      )
+    case 'Bot':
+      return (
+        `<path d="M32 22v-8" ${stroke}/><circle class="led" cx="32" cy="12" r="3" fill="#FF6B6B" ${stroke}/>` +
+        `<rect x="12" y="22" width="40" height="32" rx="13" fill="${fill}" ${stroke}/>` +
+        '<rect x="18" y="29" width="28" height="18" rx="7" fill="#fff" opacity=".35"/>' +
+        cheeks
+      )
+    default: {
+      const wings =
+        `<path class="w wl" d="M15 36C5 31 3 22 7 17c3 6 8 9 12 11z" fill="${stage.body}" ${stroke}/>` +
+        `<path class="w wr" d="M49 36c10-5 12-14 8-19-3 6-8 9-12 11z" fill="${stage.body}" ${stroke}/>`
+      const horns = `<path d="M23 25l-3-9 8 6zM41 25l3-9-8 6z" fill="${stage.light}" ${stroke} stroke-linejoin="round"/>`
+      const crown =
+        stage.name === 'Legend'
+          ? `<path d="M21 21l3-10 8 7 8-7 3 10z" fill="#FFD84D" ${stroke} stroke-linejoin="round"/>` +
+            '<circle cx="32" cy="17" r="1.8" fill="#E2463F"/>' +
+            `<path class="s" d="${star(10, 10, 3)}" fill="#FFE27A"/><path class="s s2" d="${star(54, 8, 3)}" fill="#FFE27A"/>`
+          : horns
+
+      return wings + `<ellipse cx="32" cy="39" rx="18" ry="16" fill="${fill}" ${stroke}/>` + crown + cheeks
+    }
+  }
+}
+
+export const GOLD =
+  '<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">' +
+  '<stop offset="0" stop-color="#FFE08A"/><stop offset="1" stop-color="#E8912D"/></linearGradient>'
+
+export const celebrationSvg = (label: string) => {
+  const size = label.length > 2 ? 14 : 18
+
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="56" height="56">' +
+    '<style>' +
+    '.ring{transform-origin:32px 32px;animation:spin 14s linear infinite}' +
+    '.spark{animation:twinkle 2.4s ease-in-out infinite}' +
+    '.s2{animation-delay:.6s}.s3{animation-delay:1.2s}.s4{animation-delay:1.8s}' +
+    '.pop{transform-origin:32px 32px;animation:pop .7s cubic-bezier(.3,1.6,.5,1) both}' +
+    '@keyframes pop{from{transform:scale(.2);opacity:0}}' +
+    '@keyframes spin{to{transform:rotate(360deg)}}' +
+    '@keyframes twinkle{0%,100%{opacity:.25}50%{opacity:1}}' +
+    MOTION_OFF +
+    '</style>' +
+    `<defs>${GOLD}</defs>` +
+    '<circle class="ring" cx="32" cy="32" r="29" fill="none" stroke="#F4B740" stroke-width="2" ' +
+    'stroke-dasharray="3 6" stroke-linecap="round"/>' +
+    '<g class="pop"><path d="M32 10L51 21V43L32 54L13 43V21Z" fill="url(#gold)" stroke="#8A4B12" stroke-width="2"/>' +
+    `<text x="32" y="${(32 + size * 0.36).toFixed(1)}" text-anchor="middle" font-family="system-ui, sans-serif" ` +
+    `font-size="${size}" font-weight="800" fill="#3B1D05">${label}</text></g>` +
+    `<path class="spark" d="${star(9, 11, 4)}" fill="#FFC94D"/>` +
+    `<path class="spark s2" d="${star(55, 9, 3)}" fill="#FFC94D"/>` +
+    `<path class="spark s3" d="${star(57, 53, 4)}" fill="#FFC94D"/>` +
+    `<path class="spark s4" d="${star(7, 52, 3)}" fill="#FFC94D"/>` +
+    '</svg>'
+  )
+}
+
+// The chest bursts open once: the lid swings back, coins fly, the prize pops in.
+export const chestSvg = (xp: number) => {
+  const coins = [
+    [-34, -46, 0],
+    [-14, -58, 0.08],
+    [8, -62, 0.16],
+    [28, -50, 0.04],
+    [40, -30, 0.12],
+    [-42, -24, 0.2],
+  ]
+    .map(
+      ([dx, dy, delay], i) =>
+        `<g style="--dx:${dx}px;--dy:${dy}px;animation-delay:${0.45 + (delay ?? 0)}s" class="coin c${i}">` +
+        '<circle cx="80" cy="70" r="6" fill="#FFD447" stroke="#B9770E" stroke-width="1.4"/>' +
+        '<path d="M80 66.5v7" stroke="#B9770E" stroke-width="1.4"/></g>',
+    )
+    .join('')
+
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 120" width="160" height="120">' +
+    '<style>' +
+    '.rays{transform-origin:80px 66px;animation:spin 9s linear infinite,fade .6s .3s both}' +
+    '@keyframes spin{to{transform:rotate(360deg)}}@keyframes fade{from{opacity:0}}' +
+    '.box{transform-origin:80px 104px;animation:shake .45s ease-in-out}' +
+    '@keyframes shake{20%{transform:rotate(-5deg)}40%{transform:rotate(5deg)}60%{transform:rotate(-3deg)}80%{transform:rotate(2deg)}}' +
+    '.lid{transform-box:fill-box;transform-origin:50% 100%;animation:open .5s .4s cubic-bezier(.3,1.5,.5,1) both}' +
+    '@keyframes open{to{transform:translateY(-10px) rotate(-24deg)}}' +
+    '.coin{opacity:0;animation:fly 1.1s ease-out both}' +
+    '@keyframes fly{0%{opacity:0;transform:translate(0,0)}15%{opacity:1}80%{opacity:1;transform:translate(var(--dx),var(--dy))}' +
+    '100%{opacity:0;transform:translate(var(--dx),calc(var(--dy) + 10px))}}' +
+    '.prize{transform-origin:80px 40px;animation:pop .6s 1s cubic-bezier(.3,1.7,.5,1) both}' +
+    '@keyframes pop{from{opacity:0;transform:scale(.2)}}' +
+    MOTION_OFF +
+    '</style>' +
+    `<defs>${GOLD}</defs>` +
+    '<g class="rays" opacity=".5">' +
+    Array.from({ length: 12 }, (_, i) => `<path d="M80 66L76 6h8z" fill="#FFE7A0" transform="rotate(${i * 30} 80 66)"/>`).join('') +
+    '</g>' +
+    coins +
+    '<g class="box">' +
+    '<rect x="48" y="70" width="64" height="38" rx="5" fill="#A0602B" stroke="#5B3212" stroke-width="2"/>' +
+    '<rect x="48" y="80" width="64" height="7" fill="#C98B3E"/>' +
+    '<rect x="74" y="76" width="12" height="14" rx="2" fill="url(#gold)" stroke="#5B3212" stroke-width="1.5"/>' +
+    '<g class="lid"><path d="M46 72q34-26 68 0z" fill="#B97333" stroke="#5B3212" stroke-width="2"/>' +
+    '<rect x="46" y="66" width="68" height="8" rx="3" fill="#C98B3E" stroke="#5B3212" stroke-width="2"/></g>' +
+    '</g>' +
+    '<g class="prize"><rect x="46" y="22" width="68" height="28" rx="14" fill="#2B2118" opacity=".85"/>' +
+    `<text x="80" y="42" text-anchor="middle" font-family="system-ui,sans-serif" font-size="17" font-weight="800" fill="#FFD447">+${xp} XP</text></g>` +
+    '</svg>'
+  )
+}
+
+// Only the steps of the streak that change the room, so a new day does not redraw it for nothing.
+export const streakTier = (streak: number) => (streak >= 14 ? 14 : streak >= 7 ? 7 : streak >= 3 ? 3 : streak >= 1 ? 1 : 0)
+
+export type Keepsake = 'journal' | 'vial' | 'compass' | 'trophy' | 'moon' | 'hourglass'
+
+export const KEEPSAKES: ReadonlyArray<readonly [Keepsake, readonly string[]]> = [
+  ['journal', ['first-commit', 'first-pr', 'shipper']],
+  ['vial', ['green-light', 'red-to-green', 'test-pilot']],
+  ['compass', ['streak-5', 'streak-10']],
+  ['hourglass', ['flow-25', 'unstoppable', 'refactor-storm']],
+  ['moon', ['night-owl']],
+  ['trophy', ['quest-master', 'centurion']],
+]
+
+export const keepsakesOf = (badges: readonly string[]): Keepsake[] =>
+  KEEPSAKES.filter(([, from]) => from.some(id => badges.includes(id))).map(([keepsake]) => keepsake)
+
+const keepsakeArt = (keepsake: Keepsake, x: number) => {
+  const y = 36
+  switch (keepsake) {
+    case 'journal':
+      return `<rect x="${x}" y="${y - 9}" width="9" height="9" rx="1" fill="#7A4B3A"/><rect x="${x + 2}" y="${y - 13}" width="8" height="4" rx="1" fill="#4E6A7A"/>`
+    case 'vial':
+      return `<path d="M${x + 3} ${y - 12}h4v3l2 4v4h-8v-4l2-4z" fill="#67C5B8" opacity=".9"/><rect x="${x + 2.5}" y="${y - 14}" width="5" height="2.5" rx="1" fill="#8E95A8"/>`
+    case 'compass':
+      return `<circle cx="${x + 5}" cy="${y - 5}" r="5" fill="#B9874B" stroke="#E7B76B" stroke-width="1"/><path d="M${x + 5} ${y - 9}l1.4 4-1.4 4-1.4-4z" fill="#E6E1D6"/>`
+    case 'hourglass':
+      return `<path d="M${x + 1} ${y - 13}h8M${x + 1} ${y}h8" stroke="#80634B" stroke-width="1.6"/><path d="M${x + 2} ${y - 12}h6l-3 5.5 3 5.5h-6l3-5.5z" fill="#E8D9B6" opacity=".85"/>`
+    case 'moon':
+      return `<circle cx="${x + 5}" cy="${y - 5}" r="5" fill="#C7CCE8"/><circle cx="${x + 7}" cy="${y - 7}" r="4.2" fill="#16181F"/>`
+    case 'trophy':
+      return `<path d="M${x + 1} ${y - 12}h8v3a4 4 0 0 1-8 0z" fill="#F2B532"/><rect x="${x + 4}" y="${y - 5}" width="2" height="3" fill="#C98A12"/><rect x="${x + 2}" y="${y - 2}" width="6" height="2" rx=".6" fill="#C98A12"/>`
+  }
+}
+
+// ---------------------------------------------------------------- the room's catalogue
+
+export type Slot = keyof Decor
+
+type Option = { id: string; name: string; level: number }
+
+export const DECOR: ReadonlyArray<{ slot: Slot; label: string; options: readonly Option[] }> = [
+  {
+    slot: 'wall',
+    label: 'Wall',
+    options: [
+      { id: 'ink', name: 'Ink', level: 1 },
+      { id: 'forest', name: 'Forest', level: 1 },
+      { id: 'plum', name: 'Plum', level: 1 },
+      { id: 'cocoa', name: 'Cocoa', level: 1 },
+      { id: 'navy', name: 'Navy', level: 1 },
+    ],
+  },
+  {
+    slot: 'desk',
+    label: 'Desk',
+    options: [
+      { id: 'walnut', name: 'Walnut', level: 1 },
+      { id: 'oak', name: 'Oak', level: 1 },
+      { id: 'birch', name: 'Birch', level: 3 },
+      { id: 'slate', name: 'Slate', level: 6 },
+      { id: 'cherry', name: 'Cherry', level: 10 },
+    ],
+  },
+  {
+    slot: 'computer',
+    label: 'Computer',
+    options: [
+      { id: 'laptop', name: 'Laptop', level: 1 },
+      { id: 'monitor', name: 'Monitor', level: 4 },
+      { id: 'crt', name: 'Retro CRT', level: 7 },
+      { id: 'dual', name: 'Dual screens', level: 12 },
+      { id: 'holo', name: 'Holo panel', level: 20 },
+    ],
+  },
+  {
+    slot: 'lamp',
+    label: 'Light',
+    options: [
+      { id: 'brass', name: 'Brass lamp', level: 1 },
+      { id: 'candle', name: 'Candle', level: 2 },
+      { id: 'lava', name: 'Lava lamp', level: 6 },
+      { id: 'paper', name: 'Paper lantern', level: 9 },
+      { id: 'neon', name: 'Neon sign', level: 15 },
+    ],
+  },
+  {
+    slot: 'mug',
+    label: 'Drink',
+    options: [
+      { id: 'coffee', name: 'Coffee', level: 1 },
+      { id: 'tea', name: 'Turkish tea', level: 2 },
+      { id: 'cocoa', name: 'Hot cocoa', level: 5 },
+      { id: 'boba', name: 'Boba tea', level: 8 },
+    ],
+  },
+  {
+    slot: 'plant',
+    label: 'Plant',
+    options: [
+      { id: 'sprout', name: 'Sprout', level: 1 },
+      { id: 'succulent', name: 'Succulent', level: 5 },
+      { id: 'cactus', name: 'Cactus', level: 8 },
+      { id: 'monstera', name: 'Monstera', level: 13 },
+      { id: 'bonsai', name: 'Bonsai', level: 21 },
+    ],
+  },
+  {
+    slot: 'pet',
+    label: 'Pet',
+    options: [
+      { id: 'none', name: 'No pet', level: 1 },
+      { id: 'fish', name: 'Goldfish', level: 3 },
+      { id: 'cat', name: 'Cat', level: 6 },
+    ],
+  },
+]
+
+export const DEFAULT_DECOR: Decor = {
+  wall: 'ink',
+  desk: 'walnut',
+  computer: 'laptop',
+  lamp: 'brass',
+  mug: 'coffee',
+  plant: 'sprout',
+  pet: 'none',
+}
+
+// The store outlives every version of the catalogue: an unknown choice falls back to the default.
+export const toDecor = (raw: unknown): Decor => {
+  const r = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+  const decor: Decor = { ...DEFAULT_DECOR }
+  for (const { slot, options } of DECOR) {
+    const picked = r[slot]
+    if (typeof picked === 'string' && options.some(option => option.id === picked)) {
+      decor[slot] = picked
+    }
+  }
+
+  return decor
+}
+
+// ---------------------------------------------------------------- the Lantern Nook
+// The companion's room. Every moving thing is locked to the wall clock: each loop's delay is the
+// phase it would have reached had it run since the epoch, and the day's sky runs on a 24-hour
+// animation started at the seconds since midnight. A drawing made at any moment picks up exactly
+// where the one before it was, so the clock tells the time and a redraw never makes anything jump.
+
+export type Nook = {
+  level: number
+  now: number
+  isWorking: boolean
+  mood: Mood
+  moodAt: number
+  activeAt: number
+  tier: number
+  keepsakes: readonly Keepsake[]
+  isChestReady: boolean
+  badges: number
+  quests: number
+  decor: Decor
+}
+
+const WALLS: Record<string, string> = {
+  ink: '#16181F',
+  forest: '#14201A',
+  plum: '#1D1724',
+  cocoa: '#1F1915',
+  navy: '#121A26',
+}
+
+const DESKS: Record<string, readonly [string, string, string]> = {
+  walnut: ['#3A2C24', '#4A382D', '#2C211B'],
+  oak: ['#5A4330', '#6E533B', '#45331F'],
+  birch: ['#6B5E4C', '#7D6E59', '#55493A'],
+  slate: ['#2A2E36', '#3A404B', '#20242B'],
+  cherry: ['#4A2622', '#5E322B', '#381C19'],
+}
+
+const SLEEP_AFTER_MS = 10 * 60 * 1000
+
+const KEYFRAMES =
+  '@keyframes spin{from{transform:rotate(0)}to{transform:rotate(360deg)}}' +
+  '@keyframes orbit{from{transform:rotate(-180deg)}to{transform:rotate(180deg)}}' +
+  '@keyframes counter{from{transform:rotate(180deg)}to{transform:rotate(-180deg)}}' +
+  '@keyframes on{from{opacity:0}to{opacity:1}}@keyframes off{from{opacity:1}to{opacity:0}}' +
+  '@keyframes bob{0%,100%{transform:none}50%{transform:translateY(-1.5px) scaleY(1.02)}}' +
+  '@keyframes hop{0%,100%{transform:none}40%{transform:translateY(-7px) scaleY(1.04)}75%{transform:scale(1.05,.93)}}' +
+  '@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.1)}}' +
+  '@keyframes tap{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.2px)}}' +
+  '@keyframes scroll{from{transform:translateY(0)}to{transform:translateY(-18px)}}' +
+  '@keyframes dots{0%,100%{opacity:.15}40%{opacity:1}}' +
+  '@keyframes rise{0%{opacity:0;transform:translate(0,0)}30%{opacity:.9}100%{opacity:0;transform:translate(5px,-10px)}}' +
+  '@keyframes pop{0%{opacity:0;transform:scale(.3)}40%{opacity:1;transform:scale(1.15)}100%{opacity:0;transform:scale(.8)}}' +
+  '@keyframes drop{0%{opacity:0;transform:translateY(0)}20%{opacity:.9}100%{opacity:0;transform:translateY(8px)}}' +
+  '@keyframes sway{0%,100%{transform:rotate(0)}50%{transform:rotate(3deg)}}' +
+  '@keyframes swing{from{transform:rotate(-12deg)}to{transform:rotate(12deg)}}' +
+  '@keyframes glow{0%,100%{opacity:1}50%{opacity:.7}}' +
+  '@keyframes steam{0%{opacity:0;transform:translateY(2px)}40%{opacity:.4}100%{opacity:0;transform:translateY(-8px)}}' +
+  '@keyframes twinkle{0%,100%{opacity:.25}50%{opacity:.95}}' +
+  '@keyframes drift{from{transform:translateX(-60px)}to{transform:translateX(150px)}}' +
+  '@keyframes wander{0%,100%{transform:translate(0,0);opacity:.2}30%{opacity:1}50%{transform:translate(14px,-6px);opacity:.8}75%{transform:translate(4px,4px);opacity:.3}}' +
+  '@keyframes rain{from{transform:translateY(-14px);opacity:0}30%{opacity:.6}to{transform:translateY(40px);opacity:0}}' +
+  '@keyframes halo{0%,100%{opacity:.18}50%{opacity:.55}}' +
+  '@keyframes flap{0%,100%{transform:rotate(0)}50%{transform:rotate(-8deg)}}@keyframes flapr{0%,100%{transform:rotate(0)}50%{transform:rotate(8deg)}}' +
+  '@keyframes led{0%,49%{fill:#FF6B6B}50%,100%{fill:#FFF6B0}}' +
+  '@keyframes flicker{0%,100%{transform:scale(1,1)}35%{transform:scale(.9,1.1)}70%{transform:scale(1.06,.94)}}' +
+  '@keyframes lava{0%,100%{transform:translateY(0)}50%{transform:translateY(-15px)}}' +
+  '@keyframes neon{0%,100%,43%,47%{opacity:1}45%{opacity:.55}}' +
+  '@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}' +
+  '@keyframes swim{0%,100%{transform:translateX(-4px) scaleX(1)}45%{transform:translateX(4px) scaleX(1)}50%{transform:translateX(4px) scaleX(-1)}95%{transform:translateX(-4px) scaleX(-1)}}' +
+  '@keyframes bubble{0%{opacity:0;transform:translateY(0)}20%{opacity:.8}100%{opacity:0;transform:translateY(-9px)}}' +
+  '@keyframes tail{0%,100%{transform:rotate(0)}50%{transform:rotate(-16deg)}}' +
+  '@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.025,1.06)}}' +
+  '@keyframes bird{0%{transform:translate(0,0);opacity:0}3%{opacity:1}22%{transform:translate(130px,-12px);opacity:1}23%,100%{opacity:0;transform:translate(130px,-12px)}}' +
+  '@keyframes wings{0%,100%{transform:scaleY(1)}50%{transform:scaleY(.3)}}' +
+  '@keyframes shoot{0%{transform:translate(0,0);opacity:0}1%{opacity:1}4%{transform:translate(-46px,26px);opacity:0}100%{opacity:0;transform:translate(-46px,26px)}}' +
+  // The day, as 24 hours of one animation: 0% is midnight.
+  '@keyframes dawn{0%,17%{opacity:0}25%{opacity:1}33%,100%{opacity:0}}' +
+  '@keyframes daysky{0%,25%{opacity:0}32%,68%{opacity:1}76%,100%{opacity:0}}' +
+  '@keyframes dusk{0%,66%{opacity:0}74%{opacity:1}84%,100%{opacity:0}}' +
+  '@keyframes night{0%,20%{opacity:1}28%,72%{opacity:0}82%,100%{opacity:1}}' +
+  '@keyframes lit{0%,20%{opacity:1}30%,70%{opacity:.35}80%,100%{opacity:1}}' +
+  '@keyframes clouds{0%,18%{opacity:.1}28%,72%{opacity:.7}82%,100%{opacity:.1}}' +
+  '@keyframes beam{0%,30%{opacity:0}40%,62%{opacity:1}72%,100%{opacity:0}}'
+
+type FaceName = 'idle' | 'sleep' | 'cheer' | 'sad' | 'work'
+
+const faceArt = (face: FaceName) => {
+  switch (face) {
+    case 'cheer':
+      return (
+        `<path d="M22 37l3.5-3.5 3.5 3.5M35 37l3.5-3.5 3.5 3.5" fill="none" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/>` +
+        `<path d="M27 41q5 7 10 0z" fill="${INK}"/><path d="M29.5 43.5q2.5 2 5 0" fill="#F2777A"/>`
+      )
+    case 'sad':
+      return (
+        `<path d="M21 32l6-2.5M43 32l-6-2.5" stroke="${INK}" stroke-width="1.8" stroke-linecap="round"/>` +
+        `<ellipse cx="25.5" cy="37" rx="2.4" ry="2.8" fill="${INK}"/><ellipse cx="38.5" cy="37" rx="2.4" ry="2.8" fill="${INK}"/>` +
+        `<path d="M28 45q4-3.5 8 0" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>` +
+        '<path class="tear" d="M24 41q-1.6 2.6 0 3.6q1.6-1 0-3.6z" fill="#6EC3FF"/>'
+      )
+    case 'work':
+      return (
+        '<g class="e"><ellipse cx="25.5" cy="36" rx="3.6" ry="3.8" fill="#fff"/><ellipse cx="38.5" cy="36" rx="3.6" ry="3.8" fill="#fff"/>' +
+        `<circle cx="27" cy="36.6" r="2" fill="${INK}"/><circle cx="40" cy="36.6" r="2" fill="${INK}"/></g>` +
+        `<ellipse cx="32" cy="43.5" rx="1.6" ry="1.3" fill="${INK}"/>`
+      )
+    case 'sleep':
+      return (
+        `<path d="M22.5 37q3 2 6 0M35.5 37q3 2 6 0" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>` +
+        `<ellipse cx="32" cy="43.5" rx="1.8" ry="1.4" fill="${INK}"/>` +
+        '<text class="z" x="47" y="20" font-family="system-ui,sans-serif" font-size="8" font-weight="700" fill="#8AA0C8">z</text>' +
+        '<text class="z z2" x="51" y="15" font-family="system-ui,sans-serif" font-size="6" font-weight="700" fill="#8AA0C8">z</text>' +
+        '<text class="z z3" x="54" y="11" font-family="system-ui,sans-serif" font-size="5" font-weight="700" fill="#8AA0C8">z</text>'
+      )
+    default:
+      return (
+        `<ellipse class="e" cx="25.5" cy="36" rx="2.6" ry="3.4" fill="${INK}"/>` +
+        `<ellipse class="e" cx="38.5" cy="36" rx="2.6" ry="3.4" fill="${INK}"/>` +
+        '<circle cx="26.4" cy="34.8" r=".9" fill="#fff"/><circle cx="39.4" cy="34.8" r=".9" fill="#fff"/>' +
+        `<path d="M28 42q4 3.4 8 0" fill="none" stroke="${INK}" stroke-width="2" stroke-linecap="round"/>`
+      )
+  }
+}
+
+// Which face shows when, from now on: a mood for a while, then the resting face, then sleep.
+type Seg = { face: FaceName; from: number; to: number | null }
+
+const timelineOf = (n: Nook): Seg[] => {
+  const segs: Seg[] = []
+  let at = -10
+  const push = (face: FaceName, until: number | null) => {
+    if (until === null || until > at) {
+      segs.push({ face, from: at, to: until })
+      at = until ?? at
+    }
+  }
+  const since = (n.now - n.moodAt) / 1000
+  if (n.mood !== 'idle') {
+    const lasts = n.isWorking ? { cheer: 3, sad: 8 } : { cheer: 6, sad: 90 }
+    push(n.mood, lasts[n.mood] - since)
+  }
+  if (n.isWorking) {
+    push('work', null)
+  } else {
+    push('idle', (n.activeAt + SLEEP_AFTER_MS - n.now) / 1000)
+    push('sleep', null)
+  }
+
+  return segs
+}
+
+type Lock = (period: number, shift?: number) => string
+
+const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock) => {
+  const layer = (id: string, top: string, bottom: string, cls: string) =>
+    `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>` +
+    `<rect class="${cls}" x="214" y="10" width="112" height="60" fill="url(#${id})"/>`
+  const stars = [
+    [228, 18, 1.1, 0],
+    [246, 30, 0.8, 1.6],
+    [258, 14, 0.9, 3.1],
+    [284, 24, 1, 0.8],
+    [300, 34, 0.8, 2.3],
+    [318, 16, 1, 4],
+  ]
+    .map(([x, y, r, shift]) => `<circle class="star" style="animation-delay:${lock(5, shift)}" cx="${x}" cy="${y}" r="${r}" fill="#F4E9C8"/>`)
+    .join('')
+  const flies =
+    tier >= 7
+      ? '<circle class="fly" cx="250" cy="52" r="1.3" fill="#FFD66B"/><circle class="fly fly2" cx="292" cy="46" r="1.2" fill="#FFD66B"/>'
+      : ''
+  const rain = isRaining
+    ? `<g style="animation:off 2s ${rainEnds.toFixed(1)}s forwards">` +
+      [222, 240, 262, 280, 300, 318]
+        .map((x, i) => `<path class="rain r${(i % 3) + 1}" d="M${x} 10l-2 7" stroke="#9FC4E8" stroke-width="1.1" stroke-linecap="round"/>`)
+        .join('') +
+      '</g>'
+    : ''
+
+  return (
+    '<clipPath id="pane"><rect x="214" y="10" width="112" height="60" rx="4"/></clipPath>' +
+    '<rect x="210" y="6" width="120" height="68" rx="6" fill="#2B211B"/>' +
+    '<g clip-path="url(#pane)">' +
+    layer('sn', '#0F1526', '#24304D', '') +
+    layer('sa', '#3B3A5A', '#D99577', 'dawn') +
+    layer('sd', '#4F6C8C', '#9DB6CB', 'daysky') +
+    layer('su', '#3A2D4F', '#D0845E', 'dusk') +
+    `<g class="night">${stars}<path class="shoot" d="M312 14l10-6" stroke="#FFF6D8" stroke-width="1.2" stroke-linecap="round"/></g>` +
+    // Sun and moon on one wheel turning once a day, pivot under the hills; each counter-turns to stay upright.
+    '<g transform="translate(270 104) scale(.62 1)"><g class="orbit">' +
+    '<g transform="translate(0 -86)"><g class="counter"><ellipse rx="9.7" ry="6" fill="#FFE29A"/><ellipse rx="15" ry="9.3" fill="#FFE29A" opacity=".18"/></g></g>' +
+    '<g transform="translate(0 86)"><g class="counter"><ellipse rx="8.9" ry="5.5" fill="#E8E2C8"/><ellipse cx="3.6" cy="-1.6" rx="7.4" ry="4.6" fill="#1A2440"/></g></g>' +
+    '</g></g>' +
+    '<g class="clouds"><g class="cloud"><ellipse cx="236" cy="24" rx="12" ry="4" fill="#DDE6EE" opacity=".6"/><ellipse cx="244" cy="21" rx="7" ry="4" fill="#DDE6EE" opacity=".6"/></g>' +
+    '<g class="cloud cloud2"><ellipse cx="226" cy="36" rx="9" ry="3" fill="#DDE6EE" opacity=".45"/></g></g>' +
+    '<g class="daysky"><g class="bird"><g class="wings"><path d="M200 34l4 2 4-2M206 30l3 1.5 3-1.5" fill="none" stroke="#2B3140" stroke-width="1.1" stroke-linecap="round"/></g></g></g>' +
+    '<path d="M214 70V56l10-9 8 6 10-12 10 11 9-7 12 10 10-8 11 9 9-6 11 9 12-8V70z" fill="#1F2A3D"/>' +
+    '<path d="M226 70l5-14 5 14zM300 70l6-16 6 16zM316 70l4-10 4 10z" fill="#0E131F" opacity=".7"/>' +
+    `<g class="night">${flies}</g>` +
+    rain +
+    '</g>' +
+    '<path d="M270 10v60M214 40h112" stroke="#2B211B" stroke-width="3"/>' +
+    // Curtains, tied back, stirring a little.
+    '<path class="curtain" d="M211 7q9 0 9 20-3 20 3 44h-12z" fill="#7A3E3A" opacity=".9"/>' +
+    '<path class="curtain curtain2" d="M329 7q-9 0-9 20 3 20-3 44h12z" fill="#7A3E3A" opacity=".9"/>' +
+    '<rect x="206" y="70" width="128" height="5" rx="2" fill="#4A382D"/>'
+  )
+}
+
+const flowersArt = (quests: number, lock: Lock) =>
+  [232, 252, 272]
+    .map((x, i) =>
+      i < quests
+        ? `<g class="sway" style="animation-delay:${lock(8.5, i * 2.1)}"><path d="M${x} 70v-7" stroke="#5E9A6A" stroke-width="1.4"/>` +
+          `<circle cx="${x}" cy="61" r="3.6" fill="${['#F4A6A0', '#FFD66B', '#C7A6F4'][i] ?? '#F4A6A0'}"/><circle cx="${x}" cy="61" r="1.3" fill="#FFF1C2"/></g>`
+        : `<path d="M${x} 70v-4" stroke="#5E7A5F" stroke-width="1.3"/><ellipse cx="${x}" cy="65.5" rx="1.6" ry="2.2" fill="#5E7A5F"/>`,
+    )
+    .join('')
+
+const petArt = (pet: string) => {
+  if (pet === 'fish') {
+    return (
+      '<ellipse cx="312" cy="70" rx="7" ry="1.4" fill="#000" opacity=".25"/>' +
+      '<circle cx="312" cy="62" r="8" fill="#67C5B8" fill-opacity=".22" stroke="#9FD9D0" stroke-width="1"/>' +
+      '<path d="M305 59h14" stroke="#9FD9D0" stroke-width=".8" opacity=".7"/>' +
+      '<g class="fish"><ellipse cx="312" cy="63.5" rx="3.2" ry="2" fill="#FF9A4A"/><path d="M308.8 63.5l-2.4-2v4z" fill="#FF9A4A"/></g>' +
+      '<circle class="bubble" cx="315" cy="60" r=".9" fill="#DDF6F2"/><circle class="bubble b2" cx="310" cy="61" r=".7" fill="#DDF6F2"/>'
+    )
+  }
+  if (pet === 'cat') {
+    return (
+      '<g class="tail"><path d="M323 68q8-1 6-8" fill="none" stroke="#D98B4A" stroke-width="2.4" stroke-linecap="round"/></g>' +
+      '<g class="purr"><ellipse cx="314" cy="66" rx="10.5" ry="5" fill="#E39B57"/><path d="M309 63q3 2 0 5M315 62q3 2 0 6" stroke="#C47A3A" stroke-width="1" fill="none"/></g>' +
+      '<circle cx="305" cy="65" r="4.6" fill="#E39B57"/><path d="M301.5 62l.5-4 3 2.4zM308.5 62l-.5-4-3 2.4z" fill="#E39B57"/>' +
+      `<path d="M302.6 65.4q1 .9 2 0M305.6 65.4q1 .9 2 0" stroke="${INK}" stroke-width=".8" fill="none" stroke-linecap="round"/>`
+    )
+  }
+
+  return ''
+}
+
+const lampArt = (lamp: string) => {
+  const glow = (cx: number, cy: number, rx: number, ry: number, color = '#F4C26B') =>
+    `<radialGradient id="lg"><stop offset="0" stop-color="${color}" stop-opacity=".5"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>` +
+    `<g class="lit"><ellipse class="glow" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="url(#lg)"/></g>`
+  switch (lamp) {
+    case 'candle':
+      return (
+        glow(44, 58, 30, 24) +
+        '<ellipse cx="44" cy="76" rx="9" ry="2" fill="#B9874B"/><rect x="40.5" y="61" width="7" height="15" rx="1.5" fill="#F1E6CF"/>' +
+        '<path d="M44 61v-2" stroke="#2B2118" stroke-width=".8"/>' +
+        '<g transform="translate(44 59)"><path class="flame" d="M0 0c-2.6-2.4-2.4-5.6 0-8.6 2.4 3 2.6 6.2 0 8.6z" fill="#FFB454"/></g>'
+      )
+    case 'lava':
+      return (
+        glow(44, 58, 30, 26, '#FF7A59') +
+        '<path d="M37 76l2-6h10l2 6z" fill="#2B3140"/><path d="M39 70l2.6-25h4.8L49 70z" fill="#3B1E4A" stroke="#5A3A6A" stroke-width=".8"/>' +
+        '<path d="M41 45h6l-.6-3h-4.8z" fill="#2B3140"/>' +
+        '<g class="blob"><ellipse cx="44" cy="64" rx="2.8" ry="3.4" fill="#FF7A59"/></g>' +
+        '<g class="blob blob2"><ellipse cx="43" cy="60" rx="1.9" ry="2.3" fill="#FF9A6A"/></g>'
+      )
+    case 'paper':
+      return (
+        glow(40, 50, 34, 30) +
+        '<path d="M40 0v34" stroke="#3B3654" stroke-width=".8"/>' +
+        '<g class="lantern"><ellipse cx="40" cy="47" rx="11" ry="12" fill="#F4C26B"/>' +
+        '<path d="M33 37q-3 10 0 20M40 35v24M47 37q3 10 0 20" stroke="#D99A3E" stroke-width=".8" fill="none"/>' +
+        '<rect x="36" y="33.5" width="8" height="2.5" rx="1" fill="#8A5A2B"/><rect x="36" y="58" width="8" height="2.5" rx="1" fill="#8A5A2B"/></g>'
+      )
+    case 'neon':
+      return (
+        glow(40, 52, 36, 22, '#FF5FA2') +
+        '<g class="neon">' +
+        '<text x="40" y="58" text-anchor="middle" font-family="ui-monospace,monospace" font-size="17" font-weight="700" fill="none" stroke="#FF5FA2" stroke-width="4" opacity=".25">&lt;/&gt;</text>' +
+        '<text x="40" y="58" text-anchor="middle" font-family="ui-monospace,monospace" font-size="17" font-weight="700" fill="none" stroke="#FF9BC8" stroke-width="1.3">&lt;/&gt;</text>' +
+        '</g>'
+      )
+    default:
+      return (
+        glow(40, 62, 40, 26) +
+        '<ellipse cx="34" cy="76" rx="10" ry="2" fill="#B9874B"/><path d="M34 76c0-14 2-22 12-30" stroke="#B9874B" stroke-width="2.4" fill="none" stroke-linecap="round"/>' +
+        '<path d="M42 40h12l5 9h-22z" fill="#E7B76B"/><path d="M39 49h18l-2 2.5h-14z" fill="#FFE7A8" opacity=".9"/>'
+      )
+  }
+}
+
+const mugArt = (mug: string, tier: number) => {
+  const steam = (x: number) =>
+    tier >= 1
+      ? `<path class="steam" d="M${x} 58c-2-3 2-4 0-8" fill="none" stroke="#E6E1D6" stroke-width="1.2" stroke-linecap="round"/>` +
+        `<path class="steam steam2" d="M${x + 5} 58c-2-3 2-4 0-8" fill="none" stroke="#E6E1D6" stroke-width="1.2" stroke-linecap="round"/>`
+      : ''
+  switch (mug) {
+    case 'tea':
+      return (
+        '<ellipse cx="71" cy="76" rx="8.5" ry="1.8" fill="#C9A66B"/>' +
+        '<path d="M66 61h10c0 3-2.2 5-2.2 7s2 4 1.2 7h-8c-.8-3 1.2-5 1.2-7s-2.2-4-2.2-7z" fill="#B5482A" stroke="#E9D7C0" stroke-width=".7" stroke-opacity=".7"/>' +
+        '<path d="M66.4 62.4h9.2" stroke="#E9A56A" stroke-width="1.2" opacity=".8"/><path d="M68 64q-.6 2 .8 4" stroke="#fff" stroke-width=".7" opacity=".5" fill="none"/>' +
+        steam(69)
+      )
+    case 'cocoa':
+      return (
+        '<path d="M63 63h16v11a2 2 0 0 1-2 2h-12a2 2 0 0 1-2-2z" fill="#8A5A44"/><path d="M79 65h2.5a3 3 0 0 1 0 6H79" fill="none" stroke="#8A5A44" stroke-width="1.8"/>' +
+        '<rect x="65" y="60.5" width="4" height="3.2" rx="1" fill="#FFF7EE"/><rect x="69.5" y="59.8" width="4" height="3.4" rx="1" fill="#FFE9F0"/><rect x="74" y="60.6" width="3.6" height="3" rx="1" fill="#FFF7EE"/>' +
+        steam(67)
+      )
+    case 'boba':
+      return (
+        '<path d="M73.5 49l-2 12" stroke="#FF8FA3" stroke-width="2.2" stroke-linecap="round"/>' +
+        '<path d="M64.5 60h13l-1.6 16h-9.8z" fill="#E8C9A6" fill-opacity=".9"/><path d="M64 58.5q7.5-4 14 0v1.5h-14z" fill="#F4F0EA" opacity=".8"/>' +
+        [67.5, 70.5, 73.5, 69, 72].map((x, i) => `<circle cx="${x}" cy="${i < 3 ? 73.5 : 71}" r="1.3" fill="#3A2418"/>`).join('')
+      )
+    default:
+      return (
+        '<path d="M64 64h11v10a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2z" fill="#C4694E"/><path d="M75 66h2.5a2.5 2.5 0 0 1 0 6H75" fill="none" stroke="#C4694E" stroke-width="1.6"/>' +
+        steam(67)
+      )
+  }
+}
+
+const plantArt = (plant: string) => {
+  const pot = '<path d="M344 64h20l-2.5 12h-15z" fill="#A65F45"/><rect x="342" y="62" width="24" height="4" rx="1.5" fill="#B8704F"/>'
+  switch (plant) {
+    case 'succulent':
+      return (
+        pot +
+        '<g class="sway">' +
+        [-50, -25, 0, 25, 50].map(a => `<path d="M354 62l-3-10 3-3 3 3z" fill="#8DC596" transform="rotate(${a} 354 62)"/>`).join('') +
+        '<path d="M354 62l-2-7 2-2 2 2z" fill="#B5E3BC"/></g>'
+      )
+    case 'cactus':
+      return (
+        pot +
+        '<g class="sway"><rect x="350" y="42" width="8" height="21" rx="4" fill="#5FA36C"/>' +
+        '<path d="M350 52h-3a2 2 0 0 1-2-2v-4" stroke="#5FA36C" stroke-width="3.4" fill="none" stroke-linecap="round"/>' +
+        '<path d="M358 49h3a2 2 0 0 0 2-2v-3" stroke="#5FA36C" stroke-width="3.4" fill="none" stroke-linecap="round"/>' +
+        '<circle cx="354" cy="41" r="2.6" fill="#F4A6C8"/></g>'
+      )
+    case 'monstera':
+      return (
+        pot +
+        '<g class="sway"><path d="M354 62c-2-8-6-12-6-18M354 62c2-8 6-12 7-20" stroke="#3F7A4C" stroke-width="1.4" fill="none"/>' +
+        '<path d="M348 44c-9-1-12-9-8-14 5 0 10 5 8 14z" fill="#4E9A5E"/><path d="M361 42c8-3 10-11 5-15-5 1-9 7-5 15z" fill="#5FAE6E"/>' +
+        '<path d="M343 36l3 2M345 33l3 3M364 33l-3 3M366 36l-3 2" stroke="#16181F" stroke-width="1.2"/></g>'
+      )
+    case 'bonsai':
+      return (
+        pot +
+        '<g class="sway"><path d="M354 62c0-8-4-12 0-18" stroke="#6B4A33" stroke-width="2.4" fill="none"/>' +
+        '<ellipse cx="350" cy="44" rx="9" ry="5" fill="#5E9A6A"/><ellipse cx="360" cy="40" rx="8" ry="4.6" fill="#7FB685"/><ellipse cx="354" cy="35" rx="6" ry="3.6" fill="#8DC596"/></g>'
+      )
+    default:
+      return pot + '<g class="sway"><path d="M354 62v-7" stroke="#7FB685" stroke-width="1.6"/><path d="M354 56c-2-4-7-4-8-2 2 3 6 3 8 2zM354 55c1-4 6-5 8-3-2 3-6 4-8 3z" fill="#8DC596"/></g>'
+  }
+}
+
+// A screen's picture: code scrolling while the companion works, a dim glow otherwise.
+const screenArt = (id: string, x: number, y: number, w: number, h: number, isWorking: boolean, ink: readonly string[]) => {
+  const lines = Array.from({ length: 6 }, (_, i) => {
+    const width = [0.55, 0.8, 0.4, 0.7, 0.5, 0.65][i] ?? 0.5
+    const indent = [0, 3, 3, 6, 3, 0][i] ?? 0
+
+    return `<rect x="${x + 2 + indent}" y="${y + 3 + i * 6}" width="${((w - 6 - indent) * width).toFixed(1)}" height="2" rx="1" fill="${ink[i % ink.length] ?? '#67C5B8'}"/>`
+  }).join('')
+
+  return (
+    `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5"/></clipPath>` +
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5" fill="#0D1117"/>` +
+    `<g clip-path="url(#${id})"><g class="${isWorking ? 'code' : 'idlecode'}">${lines}${isWorking ? lines.replace(/y="([\d.]+)"/g, (_, v: string) => `y="${(Number(v) + 18).toFixed(1)}"`) : ''}</g></g>`
+  )
+}
+
+const computerArt = (computer: string, isWorking: boolean) => {
+  const halo = (cx: number, cy: number, color: string) =>
+    isWorking ? `<g opacity=".16"><ellipse class="glow" cx="${cx}" cy="${cy}" rx="30" ry="18" fill="${color}"/></g>` : ''
+  const code = ['#67C5B8', '#E09F4B', '#C7A6F4']
+  switch (computer) {
+    case 'monitor':
+      return (
+        halo(178, 60, '#67C5B8') +
+        '<rect x="156" y="48" width="44" height="25" rx="3" fill="#2B3140" stroke="#3E4658" stroke-width="1.2"/>' +
+        screenArt('scr1', 159, 51, 38, 19, isWorking, code) +
+        '<rect x="175" y="73" width="6" height="3" fill="#3E4658"/><ellipse cx="178" cy="76" rx="9" ry="1.4" fill="#3E4658"/>'
+      )
+    case 'crt':
+      return (
+        halo(178, 60, '#7CFF9B') +
+        '<rect x="156" y="47" width="44" height="29" rx="5" fill="#CDBF9F" stroke="#8B7550" stroke-width="1.2"/>' +
+        screenArt('scr1', 160, 51, 31, 21, isWorking, ['#7CFF9B', '#4FD27A']) +
+        '<circle cx="195.5" cy="56" r="1.8" fill="#8B7550"/><circle cx="195.5" cy="62" r="1.8" fill="#8B7550"/><path d="M193 68h5M193 70h5" stroke="#8B7550" stroke-width=".8"/>'
+      )
+    case 'dual':
+      return (
+        halo(178, 60, '#67C5B8') +
+        '<rect x="152" y="51" width="25" height="19" rx="2.5" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
+        screenArt('scr1', 154.5, 53.5, 20, 14, isWorking, code) +
+        '<rect x="179" y="51" width="25" height="19" rx="2.5" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
+        screenArt('scr2', 181.5, 53.5, 20, 14, isWorking, ['#C7A6F4', '#67C5B8']) +
+        '<path d="M164.5 70v6M191.5 70v6" stroke="#3E4658" stroke-width="2.4"/><path d="M158 76h13M185 76h13" stroke="#3E4658" stroke-width="1.6"/>'
+      )
+    case 'holo':
+      return (
+        '<path d="M170 75l-12-8h40l-12 8z" fill="#8FF5E6" opacity=".08"/>' +
+        '<ellipse cx="178" cy="75" rx="10" ry="2.4" fill="#3E4658"/><ellipse cx="178" cy="74" rx="6" ry="1" fill="#8FF5E6" opacity=".8"/>' +
+        '<g class="float">' +
+        halo(178, 58, '#8FF5E6') +
+        '<rect x="158" y="48" width="40" height="19" rx="2" fill="#67C5B8" fill-opacity=".12" stroke="#8FF5E6" stroke-opacity=".7" stroke-width=".9"/>' +
+        `<g opacity=".85">${screenArt('scr1', 160, 50, 36, 15, isWorking, ['#8FF5E6', '#C7F9F1'])}</g>` +
+        '</g>'
+      )
+    default:
+      return (
+        halo(177, 62, '#67C5B8') +
+        '<rect x="159" y="52" width="36" height="21" rx="2" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
+        screenArt('scr1', 161.5, 54.5, 31, 16, isWorking, code) +
+        '<path d="M152 76h50l-3.5-3.5h-43z" fill="#8E95A8"/>'
+      )
+  }
+}
+
+// The wall clock tells the real time: its hands turn once in 12 hours, an hour and a minute.
+const clockArt = () =>
+  '<g transform="translate(186 34)"><g class="pend"><path d="M0 0v9" stroke="#B9874B" stroke-width="1"/><circle cy="11" r="2.4" fill="#E7B76B"/></g></g>' +
+  '<rect x="179" y="16" width="14" height="19" rx="3" fill="#5B4233" opacity=".55"/>' +
+  '<circle cx="186" cy="24" r="8.2" fill="#E8D9B6" stroke="#5B4233" stroke-width="1.8"/>' +
+  [0, 90, 180, 270].map(a => `<path d="M186 17.6v1.6" stroke="#5B4233" stroke-width="1" transform="rotate(${a} 186 24)"/>`).join('') +
+  '<g transform="translate(186 24)">' +
+  `<g class="hh"><path d="M0 .8V-4.2" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/></g>` +
+  `<g class="mh"><path d="M0 1V-6.4" stroke="${INK}" stroke-width="1.1" stroke-linecap="round"/></g>` +
+  '<g class="sh"><path d="M0 1.4V-6.8" stroke="#C4694E" stroke-width=".55" stroke-linecap="round"/></g>' +
+  `<circle r="1" fill="${INK}"/></g>`
+
+export const nookSvg = (n: Nook) => {
+  const stage = stageOf(n.level)
+  const epoch = n.now / 1000
+  const d = new Date(n.now)
+  const local = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000
+  const lock = (period: number, shift = 0) => `${(-((((epoch + shift) % period) + period) % period)).toFixed(2)}s`
+  const day = (period: number) => `${(-(local % period)).toFixed(2)}s`
+  const loop = (name: string, seconds: number, easing = 'ease-in-out', shift = 0) =>
+    `${name} ${seconds}s ${easing} ${lock(seconds, shift)} infinite`
+  const daily = (name: string) => `${name} 86400s linear ${day(86400)} infinite`
+  const since = (n.now - n.moodAt) / 1000
+  const segs = timelineOf(n)
+
+  const style =
+    KEYFRAMES +
+    `.dawn{animation:${daily('dawn')}}.daysky{animation:${daily('daysky')}}.dusk{animation:${daily('dusk')}}` +
+    `.night{animation:${daily('night')}}.lit{animation:${daily('lit')}}.clouds{animation:${daily('clouds')}}.beam{animation:${daily('beam')}}` +
+    `.orbit{animation:orbit 86400s linear ${day(86400)} infinite}.counter{animation:counter 86400s linear ${day(86400)} infinite}` +
+    `.hh{animation:spin 43200s linear ${day(43200)} infinite}.mh{animation:spin 3600s linear ${day(3600)} infinite}` +
+    `.sh{animation:spin 60s steps(60) ${day(60)} infinite}` +
+    `.pend{animation:swing 1s ease-in-out ${lock(2)} infinite alternate}` +
+    `.b{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('bob', 4.2)}}` +
+    (n.mood === 'cheer' && since < 2
+      ? `.hop{transform-box:fill-box;transform-origin:50% 100%;animation:hop .9s cubic-bezier(.3,1.4,.5,1) ${(-since).toFixed(2)}s 1 both}`
+      : '') +
+    `.e{transform-box:fill-box;transform-origin:center;animation:${loop('blink', 6, 'linear')}}` +
+    `.z{animation:${loop('rise', 5.5, 'ease-out')}}.z2{animation-delay:${lock(5.5, 1.8)}}.z3{animation-delay:${lock(5.5, 3.6)}}` +
+    `.tear{animation:${loop('drop', 3, 'ease-in')}}` +
+    `.spark{transform-box:fill-box;transform-origin:center;animation:pop 1.4s ease-out ${(-since).toFixed(2)}s 1 both}` +
+    `.sway,.lantern{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('sway', 8.5)}}.lantern{transform-origin:50% 0}` +
+    `.w{transform-box:fill-box;animation:${loop('flap', 2.4)}}.wl{transform-origin:100% 60%}.wr{transform-origin:0 60%;animation-name:flapr}` +
+    `.leaf{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('sway', 8.5)}}` +
+    `.led{animation:${loop('led', 3, 'linear')}}` +
+    `.glow{animation:${loop('glow', 7.5)}}` +
+    `.steam{animation:${loop('steam', 6.5)}}.steam2{animation-delay:${lock(6.5, 3.2)}}` +
+    `.star{animation:${loop('twinkle', 5)}}` +
+    `.cloud{animation:${loop('drift', 46, 'linear')}}.cloud2{animation:${loop('drift', 62, 'linear', 30)}}` +
+    `.bird{animation:${loop('bird', 38, 'linear')}}.wings{transform-box:fill-box;transform-origin:center;animation:${loop('wings', 0.5)}}` +
+    `.shoot{animation:${loop('shoot', 41, 'ease-out')}}` +
+    `.fly{animation:${loop('wander', 9.5)}}.fly2{animation:${loop('wander', 11, 'ease-in-out', 4.7)}}` +
+    `.rain{animation:${loop('rain', 1.6, 'linear')}}.r2{animation-delay:${lock(1.6, 0.5)}}.r3{animation-delay:${lock(1.6, 1.1)}}` +
+    `.halo{animation:${loop('halo', 4.5)}}` +
+    `.curtain{transform-box:fill-box;transform-origin:50% 0;animation:${loop('sway', 11)}}.curtain2{animation:${loop('sway', 13, 'ease-in-out', 5)}}` +
+    `.flame{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('flicker', 2.6)}}` +
+    `.blob{animation:${loop('lava', 9)}}.blob2{animation:${loop('lava', 12, 'ease-in-out', 4)}}` +
+    `.neon{animation:${loop('neon', 7, 'linear')}}.float{animation:${loop('float', 3.4)}}` +
+    `.fish{transform-box:fill-box;transform-origin:center;animation:${loop('swim', 7)}}` +
+    `.bubble{animation:${loop('bubble', 3.2, 'ease-out')}}.b2{animation-delay:${lock(3.2, 1.6)}}` +
+    `.tail{transform-box:fill-box;transform-origin:0 100%;animation:${loop('tail', 3.6)}}` +
+    `.purr{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('breathe', 4.6)}}` +
+    `.code{animation:${loop('scroll', 4, 'linear')}}.idlecode{opacity:.35}` +
+    `.tap{transform-box:fill-box;animation:${loop('tap', 0.34)}}.tap2{animation:${loop('tap', 0.34, 'ease-in-out', 0.17)}}` +
+    `.dot{animation:${loop('dots', 1.4)}}.dot2{animation-delay:${lock(1.4, 0.47)}}.dot3{animation-delay:${lock(1.4, 0.94)}}` +
+    segs
+      .map(
+        seg =>
+          `.f-${seg.face}{opacity:0;animation:on .4s ${seg.from.toFixed(2)}s both` +
+          (seg.to === null ? '}' : `,off .4s ${seg.to.toFixed(2)}s forwards}`),
+      )
+      .join('') +
+    MOTION_HELD
+
+  const [deskFront, deskTop, deskGrain] = DESKS[n.decor.desk] ?? ['#3A2C24', '#4A382D', '#2C211B']
+  const lanterns =
+    '<path d="M6 5q97 16 194 0" fill="none" stroke="#3B3654" stroke-width="1"/>' +
+    Array.from({ length: 15 }, (_, i) => {
+      const x = 12 + i * 12.6
+      const y = 5 + 16 * (1 - ((x - 103) / 97) ** 2) * 0.5
+
+      return i < n.badges
+        ? `<circle cx="${x.toFixed(1)}" cy="${(y + 3).toFixed(1)}" r="5" fill="#FFCF70" opacity=".14"/>` +
+            `<rect class="star" style="animation-delay:${lock(5, i * 1.3)}" x="${(x - 2).toFixed(1)}" y="${y.toFixed(1)}" width="4" height="5.5" rx="1.4" fill="#FFCF70"/>`
+        : `<rect x="${(x - 2).toFixed(1)}" y="${y.toFixed(1)}" width="4" height="5.5" rx="1.4" fill="#3B3654"/>`
+    }).join('')
+  const shelf =
+    '<rect x="8" y="36" width="82" height="3.5" rx="1.2" fill="#4A382D"/><path d="M14 39.5v4M84 39.5v4" stroke="#3A2C24" stroke-width="2"/>' +
+    n.keepsakes
+      .slice(0, 6)
+      .map((keepsake, i) => keepsakeArt(keepsake, 11 + i * 13))
+      .join('')
+  const crest =
+    n.level >= 30
+      ? '<circle cx="270" cy="4" r="4" fill="#F2B532" stroke="#8A5A08" stroke-width="1"/>'
+      : ''
+  const chest = n.isChestReady
+    ? '<radialGradient id="cg"><stop offset="0" stop-color="#F4C26B" stop-opacity=".5"/><stop offset="1" stop-color="#F4C26B" stop-opacity="0"/></radialGradient>' +
+      '<ellipse class="halo" cx="384" cy="68" rx="16" ry="10" fill="url(#cg)"/>' +
+      '<rect x="372" y="62" width="24" height="14" rx="2" fill="#8A5530" stroke="#4A2A12" stroke-width="1.2"/>' +
+      '<path d="M371 63q13-10 26 0z" fill="#A0642F" stroke="#4A2A12" stroke-width="1.2"/>' +
+      '<rect x="382" y="64" width="4" height="5" rx="1" fill="#E7B76B"/>'
+    : ''
+  const faces = segs.map(seg => `<g class="f-${seg.face}">${faceArt(seg.face)}</g>`).join('')
+  const sparkles =
+    n.mood === 'cheer' && since < 2
+      ? `<path class="spark" d="${star(9, 16, 4)}" fill="#FFC94D"/><path class="spark" d="${star(56, 12, 3.5)}" fill="#FFC94D"/>` +
+        `<path class="spark" d="${star(55, 30, 3)}" fill="#FFC94D"/>`
+      : ''
+  const mascot =
+    '<ellipse cx="124" cy="76" rx="22" ry="4" fill="#5E7A5F"/>' +
+    `<g transform="translate(96 22) scale(.86)"><g class="hop"><g class="b">${bodyOf(stage)}${faces}</g></g>${sparkles}</g>`
+  const working = n.isWorking
+    ? '<rect x="104" y="70.5" width="40" height="5.5" rx="1.6" fill="#2B3140" stroke="#3E4658" stroke-width=".8"/>' +
+      '<path d="M107 73h34" stroke="#5A6378" stroke-width="1.2" stroke-dasharray="2 1.2"/>' +
+      `<g class="tap"><ellipse cx="114" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
+      `<g class="tap tap2"><ellipse cx="134" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
+      '<circle class="dot" cx="146" cy="31" r="1.3" fill="#E6E1D6"/><circle class="dot dot2" cx="151" cy="29" r="1.3" fill="#E6E1D6"/>' +
+      '<circle class="dot dot3" cx="156" cy="27" r="1.3" fill="#E6E1D6"/>'
+    : ''
+  // The sun through the window lays a warm patch on the desk in the middle of the day.
+// Opacity sits on a wrapper because the CSS animation's opacity replaces the element's own.
+  const sunbeam = '<g opacity=".1"><path class="beam" d="M214 70h112l-40 26h-112z" fill="#FFE7A8"/></g>'
+
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 96" width="400" height="96">' +
+    `<style>${style}</style>` +
+    '<defs><linearGradient id="mb" x1="0" y1="0" x2="0" y2="1">' +
+    `<stop offset="0" stop-color="${stage.light}"/><stop offset="1" stop-color="${stage.body}"/></linearGradient></defs>` +
+    `<rect x="0" y="0" width="400" height="96" rx="10" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
+    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock) +
+    flowersArt(n.quests, lock) +
+    petArt(n.decor.pet) +
+    lanterns +
+    clockArt() +
+    crest +
+    shelf +
+    `<rect x="0" y="76" width="400" height="20" fill="${deskFront}"/><rect x="0" y="76" width="400" height="2" fill="${deskTop}"/>` +
+    `<path d="M60 86h90M220 90h120M20 92h40" stroke="${deskGrain}" stroke-width="1"/>` +
+    sunbeam +
+    lampArt(n.decor.lamp) +
+    mugArt(n.decor.mug, n.tier) +
+    computerArt(n.decor.computer, n.isWorking) +
+    mascot +
+    working +
+    plantArt(n.decor.plant) +
+    chest +
+    '</svg>'
+  )
+}

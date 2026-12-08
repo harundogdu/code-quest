@@ -1,0 +1,422 @@
+import { expect, mock, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+
+const BAND = {
+  plugin: 'code-quest',
+  component: 'AbovePrompt',
+  props: {
+    hasSurvey: false,
+    isCollapsed: false,
+    isWorking: false,
+    maxRows: 30,
+    bodyColumns: 90,
+    scroll: { offset: 0, bodyRows: 30 },
+    view: {},
+  },
+} as const
+
+const SPINNER = {
+  plugin: 'code-quest',
+  component: 'Spinner',
+  props: { word: 'Computing', message: null, suffix: '…', mode: 'requesting' },
+} as const
+
+const NOW = new Date(2026, 11, 8, 14, 0).getTime()
+const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
+
+type Sent = { url: string; method: string; body: string; auth: string }
+
+// Hooks of the test's own stand for the engine beneath the mod; `sent` records every network call.
+const engine = (on: On, placed: string[] = [], sent: Sent[] = []) => {
+  on('command.register', () => ({ value: { command: 'quest' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+  on('ui.place', (_, e) => {
+    placed.push(e.id)
+
+    return { value: { isPlaced: true, requestId: `row-${e.id}` } }
+  })
+  on('http.fetch', (_, e) => {
+    const headers = (e.init?.headers ?? {}) as Record<string, string>
+    sent.push({ url: e.url, method: e.init?.method ?? 'GET', body: String(e.init?.body ?? ''), auth: headers.authorization ?? '' })
+    const reply = (data: unknown, status = 200) => ({
+      value: { status, ok: status < 300, headers: {}, text: JSON.stringify(data) },
+    })
+    if (e.url.endsWith('/api/join')) {
+      return reply({ id: 'p-1', token: 'a'.repeat(64) })
+    }
+    if (e.url.includes('/api/board')) {
+      return reply({
+        period: 'week',
+        rows: [
+          { rank: 1, name: 'Ayşe', level: 9, xp: 900, streak: 4, badges: 7 },
+          { rank: 2, name: 'Harun', level: 2, xp: 120, streak: 1, badges: 3 },
+        ],
+        me: { rank: 2, name: 'Harun', level: 2, xp: 120, streak: 1, badges: 3 },
+      })
+    }
+
+    return reply({ ok: true })
+  })
+}
+
+const answered = (turnId: string) =>
+  ({ answer: 'done', durationMs: 1000, isAborted: false, turnId, reason: 'answer' }) as const
+
+// The person typing the command in the editor's prompt box.
+const typed = (args: string) =>
+  ({ command: 'quest', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 90 } }) as const
+
+test('a commit, a green test and an edit level the band up on vscode', async ($, on) => {
+  const placed: string[] = []
+  engine(on, placed)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'cd repo && git add . && git commit -m "fix"' })
+  await $.tool.call({ tool: 'Bash', command: 'yarn test' })
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'a', new_string: 'b' })
+  await $.turn.complete(answered('t1'))
+
+  // 22 + 17 for the commit and the test, 4 for the edit, 5 for the turn, 3 badges of 25: 123 XP.
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect((await band.find({ type: 'Text', text: /^Lv 2$/ }))?.text).toBe('Lv 2')
+  expect(await band.find({ type: 'Text', text: /^23\/150$/ })).toBeDefined()
+  expect(await band.find({ type: 'Svg' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /1d/ })).toBeDefined()
+  await band.unmount()
+
+  expect(placed.length).toBe(1)
+  const recap = await $.ui.mount({
+    plugin: 'code-quest',
+    surface: 'vscode',
+    component: 'Placed',
+    requestId: `row-${placed[0]}`,
+    props: { id: placed[0] ?? '', plugin: 'code-quest' },
+  })
+  expect((await recap.find({ type: 'Text', text: /Level up/ }))?.text).toBe('Level up: Lv 2 · Intern')
+  expect(await recap.find({ type: 'Text', text: /First commit, Green light, First step/ })).toBeDefined()
+  expect(await recap.find({ type: 'Svg' })).toBeDefined()
+  await recap.unmount()
+
+  const summary = await $.command.run(typed(''))
+  expect(summary.text).toContain('Badges 3/15')
+  expect(summary.text).toContain('123 XP in total')
+  expect(summary.isTextDisplayOnly).toBe(true)
+})
+
+test('an errored or denied call goes back as the engine answered it, and breaks the combo', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  const failed = { isError: true, result: 'Exit code 1', text: 'Exit code 1' } as const
+  on('tool.call', (_, e) => (String(e.tool) === 'Read' ? { deny: 'no access' } : String(e.tool) === 'Bash' ? failed : { result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  for (let i = 0; i < 4; i += 1) {
+    await $.tool.call({ tool: 'Edit', file_path: `/f${i}.js`, old_string: 'a', new_string: 'b' })
+  }
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: /⚡ 4/ })).toBeDefined()
+
+  const errored = await $.tool.call({ tool: 'Bash', command: 'yarn test' })
+  expect(errored).toMatchObject(failed)
+  const denied = await $.tool.call({ tool: 'Read', file_path: '/x' })
+  expect(denied.deny).toBe('no access')
+
+  expect(await band.find({ type: 'Text', text: /⚡/ })).toBeUndefined()
+  // The companion looks sad after the error.
+  expect((await band.find({ type: 'Svg' }))?.text ?? '').toBeDefined()
+  await band.unmount()
+})
+
+test('the spinner shows an English word, and leaves a state message alone', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('ui.render', { component: 'Spinner' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>{e.props.message ?? e.props.word}</Text>
+  })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+
+  const spinner = await $.ui.mount({ ...SPINNER, surface: 'vscode' })
+  const shown = (await spinner.find({ type: 'Text' }))?.text ?? ''
+  expect(shown).not.toBe('Computing')
+  expect(shown).toMatch(/^[A-Za-z ]+$/)
+  await spinner.unmount()
+
+  const busy = await $.ui.mount({ ...SPINNER, surface: 'vscode', props: { ...SPINNER.props, message: 'Compacting' } })
+  expect((await busy.find({ type: 'Text' }))?.text).toBe('Compacting')
+  await busy.unmount()
+
+  const desktop = await $.ui.mount({ ...SPINNER, surface: 'desktop', props: { ...SPINNER.props, word: 'Creating notes.md' } })
+  expect((await desktop.find({ type: 'Text' }))?.text).toBe('Creating notes.md')
+  await desktop.unmount()
+})
+
+test('a mention or a background run earns no milestone, a real run does', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  for (const command of [
+    'which claude tsc node',
+    'tsc --version',
+    'cat jest.config.js',
+    'grep -rn vitest src',
+    'git log --grep commit',
+    'echo "git commit && yarn test"',
+    'yarn test --help',
+  ]) {
+    await $.tool.call({ tool: 'Bash', command })
+  }
+  await $.tool.call({ tool: 'Bash', command: 'yarn test', run_in_background: true })
+  const quiet = await $.command.run(typed(''))
+  expect(quiet.text).toContain('Tests 0 · Commits 0 · Pushes 0 · PRs 0 · Builds 0')
+  expect(quiet.text).toContain('- 🔒 Green light')
+
+  await $.tool.call({ tool: 'Bash', command: 'cd app && CI=true npx vitest run' })
+  await $.tool.call({ tool: 'Bash', command: 'npx tsc -p .' })
+  await $.tool.call({ tool: 'Bash', command: 'git -C /repo push origin feature' })
+  await $.tool.call({ tool: 'Bash', command: 'az repos pr create --title "x" --target-branch dev' })
+  // A commit message that mentions a test run is one commit and no test.
+  await $.tool.call({ tool: 'Bash', command: `git commit -m "$(cat <<'EOF'\nfix: run yarn test first\nEOF\n)"` })
+  const loud = await $.command.run(typed(''))
+  expect(loud.text).toContain('Tests 1 · Commits 1 · Pushes 1 · PRs 1 · Builds 1')
+  expect(loud.text).toContain('- 🏆 Green light')
+  expect(loud.text).toContain('- 🏆 PR hunter')
+})
+
+test('a v1 profile survives, and a fifth day in a row after midnight earns its badges', async ($, on) => {
+  engine(on)
+  // What v0.1 stored: no today, quests or chest fields.
+  mock.store(on, {
+    profile: { xp: 40, day: '2026-12-07', todayXp: 40, streak: 4, bestStreak: 4, bestCombo: 0, counts: { turns: 7 }, badges: ['first-step'] },
+  })
+  mock.clock(on, { now: new Date(2026, 11, 8, 2, 30).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const before = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await before.find({ type: 'Text', text: /4d/ })).toBeDefined()
+  await before.unmount()
+
+  await $.turn.start({ text: 'late shift', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+
+  const summary = await $.command.run(typed(''))
+  expect(summary.text).toContain('Streak: 5 days')
+  expect(summary.text).toContain('- 🏆 First step')
+  expect(summary.text).toContain('- 🏆 Night owl')
+  expect(summary.text).toContain('- 🏆 Five in a row')
+  // 40 kept, 5 for the turn, two badges of 25.
+  expect(summary.text).toContain('95 XP in total')
+  expect(summary.text).toContain('Turns 8')
+})
+
+test('every tab draws on every surface, and /quest hide silences everything but the count', async ($, on) => {
+  const placed: string[] = []
+  engine(on, placed)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('ui.render', { component: 'Spinner' }, ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>{e.props.word}</Text>
+  })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  for (const verb of ['', 'quests', 'badges', 'ranks', 'room', 'chest'] as const) {
+    if (verb !== '') {
+      await $.command.run(typed(verb))
+    }
+    for (const surface of SURFACES) {
+      const band = await $.ui.mount({ ...BAND, surface })
+      // drawn() rejects when the surface refuses the tree.
+      expect(await band.drawn()).toMatchObject({ type: 'Box' })
+      expect((await band.find({ type: 'Text', text: /^Lv 1$/ }))?.text).toBe('Lv 1')
+      await band.unmount()
+    }
+  }
+
+  const hid = await $.command.run(typed('hide'))
+  expect(hid.text).toContain('muted')
+  await $.turn.start({ text: 'quiet', turnId: 't1' })
+
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: /Lv/ })).toBeUndefined()
+  await band.unmount()
+  const spinner = await $.ui.mount({ ...SPINNER, surface: 'vscode' })
+  expect((await spinner.find({ type: 'Text' }))?.text).toBe('Computing')
+  await spinner.unmount()
+
+  // The first turn earns "First step": counted, but no card is placed while muted.
+  await $.turn.complete(answered('t1'))
+  expect(placed.filter(id => !id.includes('chest'))).toEqual([])
+  const shown = await $.command.run(typed('show'))
+  expect(shown.text).toContain('back')
+  expect((await $.command.run(typed(''))).text).toContain('- 🏆 First step')
+})
+
+test('finished quests are claimed once from the band, and the daily chest opens once', async ($, on) => {
+  engine(on)
+  const full = { turns: 99, tools: 99, edits: 99, tests: 99, commits: 99, pushes: 99, prs: 99, builds: 99 }
+  mock.store(on, {
+    profile: { xp: 1000, day: '2026-12-08', todayXp: 999, streak: 1, bestStreak: 1, counts: full, today: full, todayCombo: 99, badges: [] },
+  })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await band.press({ key: 'tab-quests' })
+  await band.unmount()
+
+  const open = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const claims = (await open.findAll({ type: 'Button' })).filter(button => /^Claim/.test(button.text ?? ''))
+  expect(claims.length).toBe(3)
+  await open.press({ key: claims[0]?.key ?? '' })
+  await open.unmount()
+
+  const after = await $.command.run(typed(''))
+  expect(after.text).toContain('- 🏆 Quest master')
+  const xp = Number(/(\d+) XP in total/.exec(after.text ?? '')?.[1])
+  expect(xp).toBeGreaterThan(1000 + 25)
+
+  const again = await $.command.run(typed('claim'))
+  expect(again.text).toContain('No finished quest')
+  expect((await $.command.run(typed(''))).text).toContain(`${xp} XP in total`)
+
+  const chest = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await chest.press({ key: 'chest' })
+  await chest.unmount()
+  const opened = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const prize = await opened.find({ type: 'Text', text: /Daily chest: \+\d+ XP/ })
+  const won = Number(/\+(\d+)/.exec(prize?.text ?? '')?.[1])
+  expect(won).toBeGreaterThanOrEqual(10)
+  expect(won).toBeLessThanOrEqual(50)
+  expect(await opened.find({ key: 'chest' })).toBeUndefined()
+  await opened.unmount()
+  expect((await $.command.run(typed(''))).text).toContain(`${xp + won} XP in total`)
+
+  const twice = await $.command.run(typed('chest'))
+  expect(twice.text).toContain('empty until tomorrow')
+  expect((await $.command.run(typed(''))).text).toContain(`${xp + won} XP in total`)
+})
+
+test('nothing reaches the network before /quest join; after it only the shared numbers do', async ($, on) => {
+  const sent: Sent[] = []
+  engine(on, [], sent)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m "secret repo work"' })
+  await $.turn.complete(answered('t1'))
+  await $.command.run(typed('ranks'))
+  await $.command.run(typed('chest'))
+  const lobby = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await lobby.press({ key: 'tab-ranks' })
+  await lobby.unmount()
+  expect(sent).toEqual([])
+
+  const bad = await $.command.run(typed('join <script>'))
+  expect(bad.text).toContain('2 to 24')
+  expect(sent).toEqual([])
+
+  const joined = await $.command.run(typed('join Harun'))
+  expect(joined.text).toContain('joined the leaderboard as Harun')
+  expect(sent.map(call => `${call.method} ${call.url.replace(/^https:\/\/[^/]+/, '')}`)).toEqual([
+    'POST /api/join',
+    'POST /api/score',
+    'GET /api/board?period=week&me=p-1',
+  ])
+  const score = JSON.parse(sent[1]?.body ?? '{}') as Record<string, unknown>
+  expect(Object.keys(score).sort()).toEqual(['badges', 'streak', 'xp'])
+  expect(sent[1]?.auth).toBe(`Bearer ${'a'.repeat(64)}`)
+  expect(sent.some(call => call.body.includes('secret'))).toBe(false)
+
+  await $.command.run(typed('ranks'))
+  const ranks = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await ranks.find({ type: 'Text', text: /^Ayşe$/ })).toBeDefined()
+  expect(await ranks.find({ type: 'Text', text: /you: Harun/ })).toBeDefined()
+  await ranks.unmount()
+
+  const left = await $.command.run(typed('leave'))
+  expect(left.text).toContain('deleted')
+  expect(sent.at(-1)?.url).toContain('/api/leave')
+  expect((await $.command.run(typed(''))).text).toContain('not joined')
+})
+
+test('the room tells the real time, types while Claude works, and keeps the chosen decor', async ($, on) => {
+  engine(on)
+  // Lv 6: the monitor (Lv 4) and Turkish tea (Lv 2) are open, the retro CRT (Lv 7) is not.
+  mock.store(on, { profile: { xp: 1000, day: '2026-12-08', streak: 1, bestStreak: 1 } })
+  mock.clock(on, { now: new Date(2026, 11, 8, 14, 37, 20).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const source = async (isWorking: boolean) => {
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, isWorking } })
+    const drawn = JSON.stringify(await band.drawn())
+    await band.unmount()
+
+    return drawn
+  }
+
+  // 14:37:20 is 52640 s after midnight: the hour hand is 9440 s into its 12 hours, the minute hand 2240 s into its hour.
+  const resting = await source(false)
+  expect(resting).toContain('.hh{animation:spin 43200s linear -9440.00s')
+  expect(resting).toContain('.mh{animation:spin 3600s linear -2240.00s')
+  expect(resting).toContain('f-idle')
+  expect(resting).not.toContain('class=\\"tap\\"')
+
+  const busy = await source(true)
+  expect(busy).toContain('f-work')
+  expect(busy).toContain('class=\\"tap\\"')
+
+  await $.command.run(typed('room'))
+  const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await room.press({ key: 'decor-mug' })
+  await room.press({ key: 'decor-computer' })
+  await room.press({ key: 'decor-computer' })
+  await room.unmount()
+
+  const after = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect((await after.find({ key: 'decor-mug' }))?.text).toBe('Drink: Turkish tea ▸')
+  // Laptop, monitor, then back to the laptop: the locked CRT is skipped.
+  expect((await after.find({ key: 'decor-computer' }))?.text).toBe('Computer: Laptop ▸')
+  expect(JSON.stringify(await after.drawn())).toContain('B5482A')
+  await after.unmount()
+
+  // A new session in the same store finds the same room.
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect(await source(false)).toContain('B5482A')
+})
+
+test('a slot with nothing else unlocked says at which level it opens', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 0, day: '2026-12-08', streak: 1, bestStreak: 1 } })
+  mock.clock(on, { now: new Date(2026, 11, 8, 10, 0).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('room'))
+  const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect((await room.find({ key: 'decor-computer' }))?.text).toBe('Computer: Laptop · Lv 4')
+  expect((await room.find({ key: 'decor-pet' }))?.text).toBe('Pet: No pet · Lv 3')
+  expect((await room.find({ key: 'decor-wall' }))?.text).toContain('▸')
+  await room.unmount()
+})

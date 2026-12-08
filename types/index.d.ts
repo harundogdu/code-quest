@@ -1,0 +1,76 @@
+export type Counts = {
+  turns: number
+  tools: number
+  edits: number
+  tests: number
+  commits: number
+  pushes: number
+  prs: number
+  builds: number
+}
+
+export type Profile = {
+  xp: number
+  day: string
+  todayXp: number
+  streak: number
+  bestStreak: number
+  bestCombo: number
+  counts: Counts
+  badges: string[]
+  today: Counts
+  todayCombo: number
+  claimed: string[]
+  chestDay: string
+  chests: number
+}
+
+export type Gain = { xp: number; counts: Partial<Counts>; badges: string[]; bestCombo: number }
+
+export type TurnTally = { xp: number; edits: number; badges: string[]; levelUp: number }
+
+export type Mood = 'idle' | 'cheer' | 'sad'
+
+export type Live = {
+  combo: number
+  hadRedTest: boolean
+  pending: Gain
+  turn: TurnTally
+  mood: Mood
+  moodAt: number
+  activeAt: number
+}
+
+export type Game = { profile: Profile; live: Live }
+
+export type Recap = { xp: number; levelUp: number; badges: string[]; chest: number }
+
+export type Tab = 'none' | 'quests' | 'badges' | 'ranks' | 'chest' | 'room'
+
+export type Period = 'week' | 'all'
+
+export type BoardRow = { rank: number; name: string; level: number; xp: number; streak: number; badges: number }
+
+export type Board = { period: Period; rows: BoardRow[]; me: BoardRow | null; at: number; error: string }
+
+export type Seat = { id: string; name: string }
+
+export type Decor = { wall: string; desk: string; computer: string; lamp: string; mug: string; plant: string; pet: string }
+
+declare module 'claude-code' {
+  interface PluginState {
+    'code-quest': {
+      game: Shaped<Game>
+      word: string
+      isHidden: boolean
+      tab: Tab
+      chestWin: number
+      seat: Seat | null
+      board: Board | null
+      note: string
+      decor: Decor
+      tick: number
+      recaps: StateFamily<Recap>
+    }
+  }
+}

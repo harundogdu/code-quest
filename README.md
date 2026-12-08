@@ -1,0 +1,78 @@
+# Code Quest
+
+A cozy little room above your Claude Code prompt. You earn XP for the work you already do: turns, edits, green
+tests, commits, pushes, PRs and builds. Your companion grows as you level up, and there are daily quests, a badge
+wall and a daily chest. A leaderboard is there if you want to compare with friends.
+
+![Four Code Quest rooms at different hours and levels](docs/preview.png)
+
+## Install
+
+At the prompt of a terminal session:
+
+```
+/plugin install code-quest --marketplace harundogdu/code-quest
+```
+
+Answer `y` to add the marketplace, then press Enter to pick the user scope so it runs in every session.
+
+From a shell:
+
+```
+claude plugin install code-quest --marketplace harundogdu/code-quest
+```
+
+In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with
+`harundogdu/code-quest`, then Add plugin.
+
+Built and tested on Claude Code 2.1.336. It draws in the terminal, in VS Code and in the desktop app.
+
+## What you get
+
+- **The room.**
+  - The window follows your local time: dawn, midday sun, dusk, then a night sky with stars.
+  - The wall clock tells the real time.
+  - Lanterns light up for the badges you earn, flowers bloom for finished quests, and a chest waits on the desk.
+- **The companion.**
+  - It grows from Egg to Sprout, Bot, Drake and finally Legend.
+  - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
+- **Decorating.**
+  - `/quest room` lets you change the wall, desk, computer, light, drink, plant and pet.
+  - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
+- **Daily quests.** Three a day. Claim their XP from the band once they are done.
+- **Badges.** Fifteen of them, from your first green test to a ten-day streak.
+- **Daily chest.** Open it once a day for a handful of bonus XP.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `/quest` | Show your level and today's progress |
+| `/quest quests` / `badges` / `ranks` / `room` | Open that panel in the band |
+| `/quest claim` | Claim the XP of finished quests |
+| `/quest chest` | Open today's chest |
+| `/quest join <nickname>` | Join the leaderboard (run it again to rename) |
+| `/quest leave` | Leave the leaderboard and delete your row |
+| `/quest hide` / `show` | Mute or bring back the band, spinner words and toasts (XP still counts) |
+
+## Privacy
+
+Code Quest only draws. It does not change what Claude reads, writes or runs.
+
+Nothing leaves your machine until you run `/quest join <nickname>`. After that, the plugin sends exactly these to
+`code-quest.harundogdu06.workers.dev`, a small Cloudflare Worker run by the author:
+
+- your nickname;
+- your total XP;
+- your current streak;
+- how many badges you have.
+
+It never sends code, prompts, file names, repository names or anything about your machine. That is the only host
+the code calls, and the manifest declares it. `/quest leave` deletes your row from the server.
+
+## Developing
+
+```
+claude plugin validate .
+claude plugin test .
+```

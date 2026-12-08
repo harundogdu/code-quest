@@ -1,0 +1,1490 @@
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, Register, RenderElement, TurnCompleteInput } from 'claude-code'
+
+import { DECOR, DEFAULT_DECOR, GOLD, MOTION_OFF, celebrationSvg, chestSvg, keepsakesOf, nookSvg, stageOf, streakTier, toDecor } from './art'
+import type { Nook, Slot } from './art'
+import type { Board, BoardRow, Counts, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
+
+// ---------------------------------------------------------------- rules
+
+const COUNT_KEYS = ['turns', 'tools', 'edits', 'tests', 'commits', 'pushes', 'prs', 'builds'] as const
+
+const TURN_XP = 5
+const BADGE_XP = 25
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
+const AGENT_TOOLS = new Set(['Agent', 'Task'])
+
+const BADGES = [
+  { id: 'first-step', name: 'First step', glyph: '1', hint: 'Finish your first turn' },
+  { id: 'green-light', name: 'Green light', glyph: '✓', hint: 'Run a passing test' },
+  { id: 'red-to-green', name: 'Red to green', glyph: '↻', hint: 'Fix a failing test in the same session' },
+  { id: 'first-commit', name: 'First commit', glyph: '●', hint: 'Make a commit' },
+  { id: 'first-pr', name: 'PR hunter', glyph: '⇡', hint: 'Open a pull request' },
+  { id: 'flow-25', name: 'Flow state', glyph: '≈', hint: '25 tool calls in a row without an error' },
+  { id: 'refactor-storm', name: 'Refactor storm', glyph: '✎', hint: '15 edits in one turn' },
+  { id: 'night-owl', name: 'Night owl', glyph: '☾', hint: 'Finish a turn after midnight' },
+  { id: 'streak-5', name: 'Five in a row', glyph: '5', hint: 'Work five days in a row' },
+  { id: 'streak-10', name: 'Ten in a row', glyph: '10', hint: 'Work ten days in a row' },
+  { id: 'unstoppable', name: 'Unstoppable', glyph: '∞', hint: '50 tool calls in a row without an error' },
+  { id: 'test-pilot', name: 'Test pilot', glyph: 'T', hint: 'Run the tests 50 times' },
+  { id: 'shipper', name: 'Shipper', glyph: '⚑', hint: 'Open 10 pull requests' },
+  { id: 'centurion', name: 'Centurion', glyph: 'C', hint: 'Finish 100 turns' },
+  { id: 'quest-master', name: 'Quest master', glyph: '★', hint: 'Claim all three quests in one day' },
+] as const
+type BadgeId = (typeof BADGES)[number]['id']
+
+const TITLES: ReadonlyArray<readonly [number, string]> = [
+  [30, 'Legend'],
+  [21, 'Master'],
+  [16, 'Architect'],
+  [12, 'Tech lead'],
+  [8, 'Senior'],
+  [5, 'Developer'],
+  [3, 'Junior'],
+  [1, 'Intern'],
+]
+
+type QuestKind = keyof Counts | 'xp' | 'combo'
+type Quest = { id: string; text: string; kind: QuestKind; target: number; reward: number }
+
+const QUESTS: readonly Quest[] = [
+  { id: 'tests-3', text: 'Run the tests 3 times', kind: 'tests', target: 3, reward: 40 },
+  { id: 'commits-2', text: 'Make 2 commits', kind: 'commits', target: 2, reward: 40 },
+  { id: 'edits-10', text: 'Make 10 edits', kind: 'edits', target: 10, reward: 30 },
+  { id: 'turns-5', text: 'Finish 5 turns', kind: 'turns', target: 5, reward: 25 },
+  { id: 'tools-40', text: 'Make 40 tool calls', kind: 'tools', target: 40, reward: 30 },
+  { id: 'push-1', text: 'Push a branch', kind: 'pushes', target: 1, reward: 25 },
+  { id: 'build-2', text: 'Run 2 builds', kind: 'builds', target: 2, reward: 30 },
+  { id: 'xp-150', text: 'Earn 150 XP today', kind: 'xp', target: 150, reward: 40 },
+  { id: 'combo-20', text: 'Reach a 20 combo', kind: 'combo', target: 20, reward: 35 },
+  { id: 'pr-1', text: 'Open a pull request', kind: 'prs', target: 1, reward: 60 },
+]
+const QUESTS_A_DAY = 3
+
+type Milestone = { kind: 'prs' | 'commits' | 'pushes' | 'tests' | 'builds'; xp: number; pattern: RegExp }
+
+// A milestone counts only where a command starts (the line's start, or after &&, ||, ;, | or a
+// paren, past VAR=value prefixes), so `cat jest.config.js` or `which tsc` earn nothing; badges
+// are for good, so a mention must never unlock one.
+const AT = String.raw`(?:^|&&|\|\||[;|(\n])\s*(?:\w+=\S*\s+)*`
+const NOT_A_LOOK = String.raw`(?![^;&|\n]*\s--(?:version|help)\b)`
+const GIT = String.raw`git\s+(?:-[Cc]\s+\S+\s+)*`
+const startsWith = (body: string) => new RegExp(`${AT}(?:${body})${NOT_A_LOOK}`)
+
+// Quoted text is what a command says, not what it runs: `echo "yarn test"` runs no tests.
+const unquoted = (command: string) => command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "''")
+
+const MILESTONES: readonly Milestone[] = [
+  { kind: 'prs', xp: 40, pattern: startsWith(String.raw`(?:az\s+repos|gh)\s+pr\s+create\b`) },
+  { kind: 'commits', xp: 20, pattern: startsWith(String.raw`${GIT}commit\b`) },
+  { kind: 'pushes', xp: 10, pattern: startsWith(String.raw`${GIT}push\b`) },
+  {
+    kind: 'tests',
+    xp: 15,
+    pattern: startsWith(
+      String.raw`(?:(?:npx|bunx)\s+|(?:yarn|pnpm|bun)\s+(?:run\s+)?)?(?:vitest|jest|pytest)\b` +
+        String.raw`|(?:yarn|npm|pnpm|bun)\s+(?:run\s+)?test\b|(?:npx\s+)?(?:dotnet|playwright|claude\s+plugin)\s+test\b`,
+    ),
+  },
+  {
+    kind: 'builds',
+    xp: 10,
+    pattern: startsWith(
+      String.raw`(?:yarn|npm|pnpm|bun)\s+(?:run\s+)?build\b|dotnet\s+build\b|(?:npx\s+)?tsc\s+(?:-p|-b|--build|--noEmit)\b`,
+    ),
+  },
+]
+
+const SPINNER_WORDS = [
+  'Brewing tea',
+  'Refilling the coffee',
+  'Interrogating the bug',
+  'Kneading the code',
+  'Persuading the tests',
+  'Reading the stack trace',
+  'Negotiating with a merge conflict',
+  'Searching for a variable name',
+  'Calming the linter',
+  'Sorting the imports',
+  'Watering the plant',
+  'Lighting the lanterns',
+  'Waiting for webpack',
+  'Explaining it to the rubber duck',
+  'Winding the clock',
+  'Petting the cat',
+  'Untangling a regex',
+  'Waiting for the build',
+  'Polishing the README',
+  'Counting semicolons',
+  'Warming the cache',
+  'Keeping promises',
+  'Aligning pixels',
+  'Feeding the mascot',
+]
+
+const BOARD_URL = 'https://code-quest.harundogdu06.workers.dev'
+const NETWORK_TIMEOUT_MS = 4000
+const SYNC_EVERY_MS = 60_000
+const NAME_RULE = /^[\p{L}\p{N} ._-]{2,24}$/u
+
+// ---------------------------------------------------------------- state
+
+const EMPTY_COUNTS: Counts = { turns: 0, tools: 0, edits: 0, tests: 0, commits: 0, pushes: 0, prs: 0, builds: 0 }
+const EMPTY_GAIN: Gain = { xp: 0, counts: {}, badges: [], bestCombo: 0 }
+const EMPTY_TURN: TurnTally = { xp: 0, edits: 0, badges: [], levelUp: 0 }
+const EMPTY_PROFILE: Profile = {
+  xp: 0,
+  day: '',
+  todayXp: 0,
+  streak: 0,
+  bestStreak: 0,
+  bestCombo: 0,
+  counts: EMPTY_COUNTS,
+  badges: [],
+  today: EMPTY_COUNTS,
+  todayCombo: 0,
+  claimed: [],
+  chestDay: '',
+  chests: 0,
+}
+const EMPTY_GAME: Game = {
+  profile: EMPTY_PROFILE,
+  live: { combo: 0, hadRedTest: false, pending: EMPTY_GAIN, turn: EMPTY_TURN, mood: 'idle', moodAt: 0, activeAt: 0 },
+}
+
+// Bump the tag when Game's fields change: a reload keeps what the old code stored.
+const game = atom({ plugin: 'code-quest', key: 'game' } as const, EMPTY_GAME, { shape: 'game-3' })
+const word = atom({ plugin: 'code-quest', key: 'word' } as const, '')
+const isHidden = atom({ plugin: 'code-quest', key: 'isHidden' } as const, false)
+const tab = atom({ plugin: 'code-quest', key: 'tab' } as const, 'none' as Tab)
+const chestWin = atom({ plugin: 'code-quest', key: 'chestWin' } as const, 0)
+const seat = atom({ plugin: 'code-quest', key: 'seat' } as const, null as Seat | null)
+const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Board | null)
+const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
+const decor = atom({ plugin: 'code-quest', key: 'decor' } as const, DEFAULT_DECOR as Decor)
+// Bumped every few minutes so the band redraws and the room's clock is drawn afresh.
+const tick = atom({ plugin: 'code-quest', key: 'tick' } as const, 0)
+const recaps = { plugin: 'code-quest', key: 'recaps' } as const
+
+const STORE_KEY = 'profile'
+// The leaderboard token lives apart, so no profile write can ever drop it.
+const PLAYER_KEY = 'player'
+
+// ---------------------------------------------------------------- levels and days
+
+const xpToNext = (level: number) => 100 + 50 * (level - 1)
+
+const levelOf = (xp: number) => {
+  let level = 1
+  let into = xp
+  while (into >= xpToNext(level)) {
+    into -= xpToNext(level)
+    level += 1
+  }
+
+  return { level, into, need: xpToNext(level) }
+}
+
+const titleOf = (level: number) => TITLES.find(([from]) => level >= from)?.[1] ?? 'Intern'
+const badgeName = (id: string) => BADGES.find(badge => badge.id === id)?.name ?? id
+
+const pad = (n: number) => String(n).padStart(2, '0')
+
+const dayKey = (ms: number) => {
+  const d = new Date(ms)
+
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+const yesterdayKey = (ms: number) => {
+  const d = new Date(ms)
+  d.setDate(d.getDate() - 1)
+
+  return dayKey(d.getTime())
+}
+
+// Counts today as worked: the streak goes on from yesterday, or starts again.
+const rollDay = (p: Profile, now: number): Profile => {
+  const today = dayKey(now)
+  if (p.day === today) {
+    return p
+  }
+  const streak = p.day === yesterdayKey(now) ? p.streak + 1 : 1
+
+  return {
+    ...p,
+    day: today,
+    todayXp: 0,
+    today: EMPTY_COUNTS,
+    todayCombo: 0,
+    claimed: [],
+    streak,
+    bestStreak: Math.max(p.bestStreak, streak),
+  }
+}
+
+// Before today's first turn the streak is still alive if yesterday counted.
+const standingStreak = (p: Profile, now: number) =>
+  p.day === dayKey(now) || p.day === yesterdayKey(now) ? p.streak : 0
+
+// Three quests a day, the same in every session: picked from the date.
+const questsOf = (day: string): Quest[] => {
+  let seed = 0
+  for (const ch of day) {
+    seed = (seed * 31 + ch.charCodeAt(0)) >>> 0
+  }
+  const pool = [...QUESTS]
+  const picked: Quest[] = []
+  while (picked.length < QUESTS_A_DAY && pool.length > 0) {
+    seed = (seed * 1103515245 + 12345) >>> 0
+    const [quest] = pool.splice(seed % pool.length, 1)
+    if (quest !== undefined) {
+      picked.push(quest)
+    }
+  }
+
+  return picked
+}
+
+// ---------------------------------------------------------------- gains
+
+const addCounts = <T extends Partial<Counts>>(a: T, b: Partial<Counts>): T => {
+  const sum: Partial<Counts> = { ...a }
+  for (const key of COUNT_KEYS) {
+    const add = b[key] ?? 0
+    if (add !== 0) {
+      sum[key] = (sum[key] ?? 0) + add
+    }
+  }
+
+  return sum as T
+}
+
+const subtractGain = (a: Gain, b: Gain): Gain => {
+  const counts: Partial<Counts> = {}
+  for (const key of COUNT_KEYS) {
+    const left = (a.counts[key] ?? 0) - (b.counts[key] ?? 0)
+    if (left > 0) {
+      counts[key] = left
+    }
+  }
+
+  return {
+    xp: a.xp - b.xp,
+    counts,
+    badges: a.badges.filter(id => !b.badges.includes(id)),
+    bestCombo: a.bestCombo > b.bestCombo ? a.bestCombo : 0,
+  }
+}
+
+const isEmptyGain = (g: Gain) =>
+  g.xp === 0 && g.badges.length === 0 && COUNT_KEYS.every(key => (g.counts[key] ?? 0) === 0)
+
+const applyGain = (p: Profile, g: Gain): Profile => ({
+  ...p,
+  xp: p.xp + g.xp,
+  todayXp: p.todayXp + g.xp,
+  bestCombo: Math.max(p.bestCombo, g.bestCombo),
+  todayCombo: Math.max(p.todayCombo, g.bestCombo),
+  counts: addCounts(p.counts, g.counts),
+  today: addCounts(p.today, g.counts),
+  badges: [...p.badges, ...g.badges.filter(id => !p.badges.includes(id))],
+})
+
+const toNumber = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) ? value : 0)
+const toStrings = (value: unknown) =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+
+const toCounts = (raw: unknown): Counts => {
+  const c = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+  const counts = { ...EMPTY_COUNTS }
+  for (const key of COUNT_KEYS) {
+    counts[key] = toNumber(c[key])
+  }
+
+  return counts
+}
+
+// The store outlives every version of this file, so it is read field by field.
+const toProfile = (raw: unknown): Profile => {
+  const r = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+
+  return {
+    xp: toNumber(r.xp),
+    day: typeof r.day === 'string' ? r.day : '',
+    todayXp: toNumber(r.todayXp),
+    streak: toNumber(r.streak),
+    bestStreak: toNumber(r.bestStreak),
+    bestCombo: toNumber(r.bestCombo),
+    counts: toCounts(r.counts),
+    badges: toStrings(r.badges),
+    today: toCounts(r.today),
+    todayCombo: toNumber(r.todayCombo),
+    claimed: toStrings(r.claimed),
+    chestDay: typeof r.chestDay === 'string' ? r.chestDay : '',
+    chests: toNumber(r.chests),
+  }
+}
+
+type Award = {
+  xp: number
+  counts: Partial<Counts>
+  combo: number
+  edits: number
+  checks: Partial<Record<BadgeId, boolean>>
+}
+
+type Settled = { game: Game; fresh: BadgeId[]; levelUp: number }
+
+const award = (g: Game, a: Award): Settled => {
+  const { profile, live } = g
+  const totals = addCounts(addCounts(profile.counts, live.pending.counts), a.counts)
+  const checks: Partial<Record<BadgeId, boolean>> = {
+    ...a.checks,
+    centurion: totals.turns >= 100,
+    'test-pilot': totals.tests >= 50,
+    shipper: totals.prs >= 10,
+  }
+  const owned = new Set<string>([...profile.badges, ...live.pending.badges])
+  const fresh = BADGES.filter(badge => checks[badge.id] === true && !owned.has(badge.id)).map(badge => badge.id)
+  const xp = a.xp + fresh.length * BADGE_XP
+  const shownXp = profile.xp + live.pending.xp
+  const before = levelOf(shownXp).level
+  const after = levelOf(shownXp + xp).level
+  const levelUp = after > before ? after : 0
+
+  return {
+    fresh,
+    levelUp,
+    game: {
+      profile,
+      live: {
+        ...live,
+        pending: {
+          xp: live.pending.xp + xp,
+          counts: addCounts(live.pending.counts, a.counts),
+          badges: [...live.pending.badges, ...fresh],
+          bestCombo: Math.max(live.pending.bestCombo, a.combo),
+        },
+        turn: {
+          xp: live.turn.xp + xp,
+          edits: live.turn.edits + a.edits,
+          badges: [...live.turn.badges, ...fresh],
+          levelUp: levelUp > 0 ? levelUp : live.turn.levelUp,
+        },
+      },
+    },
+  }
+}
+
+type Outcome = { tool: string; isOk: boolean; milestone: Milestone | undefined; now: number }
+
+// Every ten calls in a row without an error add 10%, up to double.
+const comboBoost = (combo: number) => 1 + Math.min(10, Math.floor(combo / 10)) / 10
+const toolXp = (tool: string) => (EDIT_TOOLS.has(tool) ? 4 : AGENT_TOOLS.has(tool) ? 5 : tool === 'Bash' ? 2 : 1)
+
+const withMood = (s: Settled, mood: Mood, now: number): Settled => ({
+  ...s,
+  game: { ...s.game, live: { ...s.game.live, mood, moodAt: mood === 'idle' ? s.game.live.moodAt : now, activeAt: now } },
+})
+
+const settleTool = (g: Game, o: Outcome): Settled => {
+  const kind = o.milestone?.kind
+  if (!o.isOk) {
+    const hadRedTest = g.live.hadRedTest || kind === 'tests'
+
+    return { game: { ...g, live: { ...g.live, combo: 0, hadRedTest, mood: 'sad', moodAt: o.now, activeAt: o.now } }, fresh: [], levelUp: 0 }
+  }
+  const combo = g.live.combo + 1
+  const isEdit = EDIT_TOOLS.has(o.tool)
+  const isGreen = kind === 'tests'
+  const counts: Partial<Counts> = { tools: 1 }
+  if (isEdit) {
+    counts.edits = 1
+  }
+  if (kind !== undefined) {
+    counts[kind] = 1
+  }
+  const live: Live = { ...g.live, combo, hadRedTest: isGreen ? false : g.live.hadRedTest }
+  const settled = award(
+    { ...g, live },
+    {
+      xp: Math.round(toolXp(o.tool) * comboBoost(combo)) + (o.milestone?.xp ?? 0),
+      counts,
+      combo,
+      edits: isEdit ? 1 : 0,
+      checks: {
+        'green-light': isGreen,
+        'red-to-green': isGreen && g.live.hadRedTest,
+        'first-commit': kind === 'commits',
+        'first-pr': kind === 'prs',
+        'flow-25': combo >= 25,
+        unstoppable: combo >= 50,
+        'refactor-storm': g.live.turn.edits + (isEdit ? 1 : 0) >= 15,
+      },
+    },
+  )
+  const isBig = kind !== undefined && kind !== 'builds'
+
+  return withMood(settled, isBig || settled.fresh.length > 0 || settled.levelUp > 0 ? 'cheer' : 'idle', o.now)
+}
+
+const settleTurn = (g: Game, now: number): Settled => {
+  const streak = rollDay(g.profile, now).streak
+
+  return award(g, {
+    xp: TURN_XP,
+    counts: { turns: 1 },
+    combo: 0,
+    edits: 0,
+    checks: {
+      'first-step': true,
+      'night-owl': new Date(now).getHours() < 5,
+      'streak-5': streak >= 5,
+      'streak-10': streak >= 10,
+    },
+  })
+}
+
+// What the band shows: the stored profile with this session's unsaved gain on top.
+const viewOf = (g: Game, now: number) => {
+  const { profile, live } = g
+  const hasPending = !isEmptyGain(live.pending)
+  const shown = applyGain(hasPending ? rollDay(profile, now) : profile, live.pending)
+  const isToday = shown.day === dayKey(now)
+  const { level, into, need } = levelOf(shown.xp)
+  const today = isToday ? shown.today : EMPTY_COUNTS
+  const todayXp = isToday ? shown.todayXp : 0
+  const todayCombo = Math.max(isToday ? shown.todayCombo : 0, live.combo)
+  const claimed = isToday ? shown.claimed : []
+  const quests = questsOf(dayKey(now)).map(quest => {
+    const done = quest.kind === 'xp' ? todayXp : quest.kind === 'combo' ? todayCombo : today[quest.kind]
+
+    return { ...quest, done: Math.min(done, quest.target), isClaimed: claimed.includes(quest.id) }
+  })
+
+  return {
+    level,
+    into,
+    need,
+    title: titleOf(level),
+    xp: shown.xp,
+    streak: hasPending ? shown.streak : standingStreak(profile, now),
+    bestStreak: shown.bestStreak,
+    combo: live.combo,
+    bestCombo: Math.max(shown.bestCombo, live.combo),
+    todayXp,
+    counts: shown.counts,
+    badges: shown.badges,
+    quests,
+    isChestReady: profile.chestDay !== dayKey(now),
+    mood: live.mood,
+  }
+}
+
+type View = ReturnType<typeof viewOf>
+
+const claimable = (v: View) => v.quests.filter(quest => quest.done >= quest.target && !quest.isClaimed)
+
+const badgeProgress = (id: BadgeId, v: View): [number, number] | null => {
+  const c = v.counts
+  switch (id) {
+    case 'flow-25':
+      return [v.bestCombo, 25]
+    case 'unstoppable':
+      return [v.bestCombo, 50]
+    case 'streak-5':
+      return [v.bestStreak, 5]
+    case 'streak-10':
+      return [v.bestStreak, 10]
+    case 'test-pilot':
+      return [c.tests, 50]
+    case 'shipper':
+      return [c.prs, 10]
+    case 'centurion':
+      return [c.turns, 100]
+    default:
+      return null
+  }
+}
+
+const nextBadge = (v: View) => {
+  const owned = new Set(v.badges)
+  const open = BADGES.filter(badge => !owned.has(badge.id)).map(badge => {
+    const progress = badgeProgress(badge.id, v)
+
+    return { badge, progress, share: progress === null ? 0 : progress[0] / progress[1] }
+  })
+  open.sort((a, b) => b.share - a.share)
+
+  return open[0]
+}
+
+const summaryOf = (v: View, joined: Seat | null) => {
+  const c = v.counts
+  const owned = new Set(v.badges)
+
+  return [
+    `**Lv ${v.level} · ${v.title}** · ${v.into}/${v.need} XP · ${v.xp} XP in total`,
+    '',
+    `🔥 Streak: ${v.streak} days (best ${v.bestStreak}) · ⚡ Best combo: ${v.bestCombo} · Today: +${v.todayXp} XP`,
+    '',
+    `Turns ${c.turns} · Edits ${c.edits} · Tests ${c.tests} · Commits ${c.commits} · Pushes ${c.pushes} · PRs ${c.prs} · Builds ${c.builds}`,
+    '',
+    '**Today’s quests**',
+    '',
+    ...v.quests.map(
+      quest =>
+        `- ${quest.isClaimed ? '✅' : quest.done >= quest.target ? '🎁' : '⬜'} ${quest.text} (${quest.done}/${quest.target}) · +${quest.reward} XP`,
+    ),
+    '',
+    `**Badges ${BADGES.filter(badge => owned.has(badge.id)).length}/${BADGES.length}**`,
+    '',
+    ...BADGES.map(badge => (owned.has(badge.id) ? `- 🏆 ${badge.name}` : `- 🔒 ${badge.name}: ${badge.hint}`)),
+    '',
+    joined === null
+      ? 'Leaderboard: not joined. `/quest join <nickname>` shares only your nickname, level, XP, streak and badge count.'
+      : `Leaderboard: playing as **${joined.name}**. \`/quest leave\` removes you.`,
+    '',
+    '`/quest claim` · `/quest chest` · `/quest ranks` · `/quest hide` · `/quest show`',
+  ].join('\n')
+}
+
+// ---------------------------------------------------------------- drawings
+
+const GALLERY_COLUMNS = 8
+
+// The whole badge wall in one drawing: earned medals shine, locked ones are grey with a progress arc.
+const gallerySvg = (v: View) => {
+  const owned = new Set(v.badges)
+  const rows = Math.ceil(BADGES.length / GALLERY_COLUMNS)
+  const cells = BADGES.map((badge, i) => {
+    const x = (i % GALLERY_COLUMNS) * 64 + 32
+    const y = Math.floor(i / GALLERY_COLUMNS) * 66 + 24
+    const has = owned.has(badge.id)
+    const glyph =
+      `<text x="${x}" y="${y + 4.5}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="${badge.glyph.length > 1 ? 11 : 14}" ` +
+      `font-weight="800" fill="${has ? '#5A2F06' : '#7B8088'}">${badge.glyph}</text>`
+    const label =
+      `<text x="${x}" y="${y + 34}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.5" ` +
+      `font-weight="600" fill="${has ? '#E9A23B' : '#8C9199'}">${badge.name}</text>`
+    if (has) {
+      return (
+        `<g class="m" style="animation-delay:${(i % 7) * 0.12}s">` +
+        `<path d="M${x - 7} ${y + 12}l-4 11 5.5-2 3 5 2.5-10zM${x + 7} ${y + 12}l4 11-5.5-2-3 5-2.5-10z" fill="#D9534F"/>` +
+        `<circle cx="${x}" cy="${y}" r="16" fill="url(#gold)" stroke="#8A4B12" stroke-width="1.6"/>` +
+        `<circle cx="${x}" cy="${y}" r="12" fill="none" stroke="#FFF1C2" stroke-width="1" opacity=".8"/>` +
+        `<g clip-path="url(#c${i})"><g transform="rotate(20 ${x} ${y})"><rect class="shine" style="animation-delay:${(i * 0.53) % 4}s" x="${x - 28}" y="${y - 20}" width="9" height="40" fill="#fff" opacity=".55"/></g></g>` +
+        `<clipPath id="c${i}"><circle cx="${x}" cy="${y}" r="16"/></clipPath>` +
+        glyph +
+        '</g>' +
+        label
+      )
+    }
+    const progress = badgeProgress(badge.id, v)
+    const share = progress === null ? 0 : Math.min(1, progress[0] / progress[1])
+    const arc = 2 * Math.PI * 18
+    const ring =
+      share > 0
+        ? `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="#E9A23B" stroke-width="2.4" stroke-linecap="round" ` +
+          `stroke-dasharray="${(arc * share).toFixed(1)} ${arc.toFixed(1)}" transform="rotate(-90 ${x} ${y})"/>`
+        : ''
+
+    return (
+      `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="#9AA0A8" stroke-opacity=".25" stroke-width="2.4"/>` +
+      ring +
+      `<circle cx="${x}" cy="${y}" r="15" fill="#C9CDD3" fill-opacity=".3" stroke="#9AA0A8" stroke-width="1.2"/>` +
+      glyph +
+      label
+    )
+  }).join('')
+
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${GALLERY_COLUMNS * 64} ${rows * 66}" width="${GALLERY_COLUMNS * 64}" height="${rows * 66}">` +
+    '<style>' +
+    '.m{transform-box:fill-box;transform-origin:center;animation:in .5s cubic-bezier(.3,1.6,.5,1) both}' +
+    '@keyframes in{from{opacity:0;transform:scale(.4)}}' +
+    '.shine{animation:sweep 6s ease-in-out infinite}' +
+    '@keyframes sweep{0%,80%{transform:translateX(0)}100%{transform:translateX(56px)}}' +
+    MOTION_OFF +
+    '</style>' +
+    `<defs>${GOLD}</defs>` +
+    cells +
+    '</svg>'
+  )
+}
+
+// ---------------------------------------------------------------- engine glue
+
+// A bug in a game must never get in the way of the work: it is said once, then kept quiet.
+let hasReported = false
+const reportOnce = ($: EngineInterface, error: unknown) => {
+  if (hasReported) {
+    return
+  }
+  hasReported = true
+  $.ui.log(`code-quest: ${error instanceof Error ? error.message : String(error)}`)
+}
+
+const guarded = ($: EngineInterface, work: () => Promise<unknown>) => async () => {
+  try {
+    await work()
+  } catch (error) {
+    reportOnce($, error)
+  }
+}
+
+const announce = ($: EngineInterface, s: { levelUp: number; fresh: readonly string[] }) => {
+  const parts: string[] = []
+  if (s.levelUp > 0) {
+    parts.push(`Level ${s.levelUp}: ${titleOf(s.levelUp)}`)
+  }
+  if (s.fresh.length > 0) {
+    parts.push(`New badge: ${s.fresh.map(badgeName).join(', ')}`)
+  }
+  if (parts.length > 0) {
+    $.ui.toast(`🏆 ${parts.join(' · ')}`)
+  }
+}
+
+// Several sessions share the store, so every write runs here one at a time: a versioned read,
+// the change, a write that lands only on that version, again on a conflict.
+let queue: Promise<unknown> = Promise.resolve()
+const exclusive = <T,>(work: () => Promise<T>): Promise<T> => {
+  const run = queue.then(work, work)
+  queue = run.catch(() => undefined)
+
+  return run
+}
+
+const refreshProfile = ($: EngineInterface) =>
+  exclusive(async () => {
+    const profile = toProfile(await $.store.get(STORE_KEY))
+    await update($, game, g => ({ ...g, profile }))
+  })
+
+const commitProfile = async (
+  $: EngineInterface,
+  change: (p: Profile) => Profile | null,
+  after: (saved: Profile) => Promise<void> = async () => undefined,
+) => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const held = await $.store.get(STORE_KEY, { isVersioned: true })
+    const next = change(toProfile(held.value))
+    if (next === null) {
+      return null
+    }
+    const written = await $.store.set(STORE_KEY, next, { ifVersion: held.version })
+    if (written.isSet) {
+      await after(next)
+
+      return next
+    }
+  }
+
+  return null
+}
+
+const flush = ($: EngineInterface) =>
+  exclusive(async () => {
+    const taken = (await read($, game)).live.pending
+    if (isEmptyGain(taken)) {
+      return
+    }
+    const now = await $.clock.now()
+    await commitProfile(
+      $,
+      p => applyGain(rollDay(p, now), taken),
+      saved => update($, game, g => ({ profile: saved, live: { ...g.live, pending: subtractGain(g.live.pending, taken) } })).then(() => undefined),
+    )
+  })
+
+const settle = async ($: EngineInterface, step: (g: Game) => Settled) => {
+  const box: { settled?: Settled } = {}
+  await update($, game, g => {
+    box.settled = step(g)
+
+    return box.settled.game
+  })
+  if (box.settled !== undefined && !(await read($, isHidden))) {
+    announce($, box.settled)
+  }
+}
+
+const placeRecap = async ($: EngineInterface, key: string, recap: { xp: number; levelUp: number; badges: string[]; chest: number }) => {
+  if (await read($, isHidden)) {
+    return
+  }
+  const id = `recap-${key.replace(/[^A-Za-z0-9_-]/g, '').slice(-40)}`
+  await $.state.set({ ...recaps, id }, recap)
+  await $.ui.place({ id })
+}
+
+type Reward = { xp: number; badges: string[]; levelUp: number; chest: number }
+
+// A quest or a chest is decided against the stored profile, so two sessions cannot both pay it.
+const rewardProfile = ($: EngineInterface, decide: (p: Profile, now: number) => { profile: Profile; xp: number; badges: string[]; chest: number } | null) =>
+  exclusive(async (): Promise<Reward | null> => {
+    const now = await $.clock.now()
+    const box: { won?: { xp: number; badges: string[]; chest: number } } = {}
+    const pending = (await read($, game)).live.pending.xp
+    const saved = await commitProfile($, p => {
+      const outcome = decide(rollDay(p, now), now)
+      if (outcome === null) {
+        return null
+      }
+      box.won = { xp: outcome.xp, badges: outcome.badges, chest: outcome.chest }
+
+      return outcome.profile
+    })
+    if (saved === null || box.won === undefined) {
+      await refreshProfile$($)
+
+      return null
+    }
+    const before = levelOf(saved.xp - box.won.xp + pending).level
+    const after = levelOf(saved.xp + pending).level
+    await update($, game, g => ({ ...g, profile: saved, live: { ...g.live, mood: 'cheer' as Mood, moodAt: now, activeAt: now } }))
+
+    return { ...box.won, levelUp: after > before ? after : 0 }
+  })
+
+// The plain read, for use inside the queue where `refreshProfile` would wait on itself.
+const refreshProfile$ = async ($: EngineInterface) => {
+  const profile = toProfile(await $.store.get(STORE_KEY))
+  await update($, game, g => ({ ...g, profile }))
+}
+
+const claimQuests = async ($: EngineInterface) => {
+  const won = await rewardProfile($, (p, now) => {
+    const day = dayKey(now)
+    const quests = questsOf(day)
+    const todayCombo = p.todayCombo
+    const ready = quests.filter(quest => {
+      const done = quest.kind === 'xp' ? p.todayXp : quest.kind === 'combo' ? todayCombo : p.today[quest.kind]
+
+      return done >= quest.target && !p.claimed.includes(quest.id)
+    })
+    if (ready.length === 0) {
+      return null
+    }
+    const claimed = [...p.claimed, ...ready.map(quest => quest.id)]
+    const isAll = quests.every(quest => claimed.includes(quest.id))
+    const badges = isAll && !p.badges.includes('quest-master') ? ['quest-master'] : []
+    const xp = ready.reduce((sum, quest) => sum + quest.reward, 0) + badges.length * BADGE_XP
+
+    return {
+      profile: { ...p, xp: p.xp + xp, todayXp: p.todayXp + xp, claimed, badges: [...p.badges, ...badges] },
+      xp,
+      badges,
+      chest: 0,
+    }
+  })
+
+  return won
+}
+
+// Small prizes are common, a big one is rare: 10 to 50 XP.
+const rollChest = () => {
+  const r = Math.random()
+
+  return 10 + Math.round(40 * r * r)
+}
+
+const openChest = ($: EngineInterface) =>
+  rewardProfile($, (p, now) => {
+    const day = dayKey(now)
+    if (p.chestDay === day) {
+      return null
+    }
+    const xp = rollChest()
+
+    return { profile: { ...p, xp: p.xp + xp, todayXp: p.todayXp + xp, chestDay: day, chests: p.chests + 1 }, xp, badges: [], chest: xp }
+  })
+
+// ---------------------------------------------------------------- leaderboard
+// Nothing is sent before `/quest join`; then only the nickname, level, XP, streak and badge count.
+
+type Player = { id: string; name: string; token: string }
+
+const toPlayer = (raw: unknown): Player | null => {
+  const r = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+
+  return typeof r.id === 'string' && typeof r.name === 'string' && typeof r.token === 'string'
+    ? { id: r.id, name: r.name, token: r.token }
+    : null
+}
+
+const parse = (text: string): Record<string, unknown> => {
+  try {
+    const value: unknown = JSON.parse(text)
+
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+const call = async ($: EngineInterface, path: string, init: { method?: string; body?: unknown; token?: string } = {}) => {
+  const headers: Record<string, string> = { 'content-type': 'application/json' }
+  if (init.token !== undefined) {
+    headers.authorization = `Bearer ${init.token}`
+  }
+  const response = await $.http.fetch(`${BOARD_URL}${path}`, {
+    method: init.method ?? 'GET',
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    timeoutMs: NETWORK_TIMEOUT_MS,
+  })
+
+  return { status: response.status, ok: response.ok, data: parse(response.text) }
+}
+
+const loadSeat = async ($: EngineInterface) => {
+  const player = toPlayer(await $.store.get(PLAYER_KEY))
+  await update($, seat, () => (player === null ? null : { id: player.id, name: player.name }))
+
+  return player
+}
+
+let lastSync = 0
+const sync = async ($: EngineInterface, isForced = false) => {
+  const player = toPlayer(await $.store.get(PLAYER_KEY))
+  if (player === null) {
+    return
+  }
+  const now = await $.clock.now()
+  if (!isForced && now - lastSync < SYNC_EVERY_MS) {
+    return
+  }
+  lastSync = now
+  const v = viewOf(await read($, game), now)
+  await call($, '/api/score', { method: 'POST', token: player.token, body: { xp: v.xp, streak: v.streak, badges: v.badges.length } })
+}
+
+const toRow = (raw: unknown): BoardRow | null => {
+  const r = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+
+  return typeof r.name === 'string'
+    ? { rank: toNumber(r.rank), name: r.name.slice(0, 24), level: toNumber(r.level), xp: toNumber(r.xp), streak: toNumber(r.streak), badges: toNumber(r.badges) }
+    : null
+}
+
+const loadBoard = async ($: EngineInterface, period: Period) => {
+  const player = toPlayer(await $.store.get(PLAYER_KEY))
+  const now = await $.clock.now()
+  try {
+    const query = player === null ? '' : `&me=${encodeURIComponent(player.id)}`
+    const answer = await call($, `/api/board?period=${period}${query}`)
+    const rows = Array.isArray(answer.data.rows) ? answer.data.rows.map(toRow).filter((row): row is BoardRow => row !== null) : []
+    await update($, board, () => ({
+      period,
+      rows,
+      me: toRow(answer.data.me),
+      at: now,
+      error: answer.ok ? '' : 'The leaderboard did not answer. Try again in a minute.',
+    }))
+  } catch {
+    await update($, board, () => ({ period, rows: [], me: null, at: now, error: 'The leaderboard is out of reach right now.' }))
+  }
+}
+
+const join = async ($: EngineInterface, name: string): Promise<string> => {
+  const clean = name.trim().replace(/\s+/g, ' ')
+  if (!NAME_RULE.test(clean)) {
+    return 'A nickname is 2 to 24 letters, digits, spaces, dots, dashes or underscores.'
+  }
+  const held = toPlayer(await $.store.get(PLAYER_KEY))
+  try {
+    if (held !== null) {
+      const answer = await call($, '/api/name', { method: 'POST', token: held.token, body: { name: clean } })
+      if (answer.status === 409) {
+        return `“${clean}” is taken. Pick another nickname.`
+      }
+      if (!answer.ok) {
+        return 'The leaderboard did not take the new nickname. Try again in a minute.'
+      }
+      await $.store.set(PLAYER_KEY, { ...held, name: clean })
+    } else {
+      const answer = await call($, '/api/join', { method: 'POST', body: { name: clean } })
+      if (answer.status === 409) {
+        return `“${clean}” is taken. Pick another nickname.`
+      }
+      const { id, token } = answer.data
+      if (!answer.ok || typeof id !== 'string' || typeof token !== 'string') {
+        return 'The leaderboard did not answer. Try again in a minute.'
+      }
+      await $.store.set(PLAYER_KEY, { id, name: clean, token })
+    }
+    await loadSeat($)
+    await sync($, true)
+    await loadBoard($, 'week')
+  } catch {
+    return 'The leaderboard is out of reach right now. Try again in a minute.'
+  }
+
+  return held === null
+    ? `You joined the leaderboard as ${clean}. Only your nickname, level, XP, streak and badge count are shared.`
+    : `Your nickname is now ${clean}.`
+}
+
+const leave = async ($: EngineInterface): Promise<string> => {
+  const held = toPlayer(await $.store.get(PLAYER_KEY))
+  if (held === null) {
+    return 'You are not on the leaderboard.'
+  }
+  try {
+    const answer = await call($, '/api/leave', { method: 'POST', token: held.token })
+    if (!answer.ok && answer.status !== 401) {
+      return 'The leaderboard did not answer. Your entry is still there; try again in a minute.'
+    }
+  } catch {
+    return 'The leaderboard is out of reach right now. Your entry is still there; try again in a minute.'
+  }
+  await $.store.delete(PLAYER_KEY)
+  await loadSeat($)
+  await update($, board, () => null)
+
+  return 'You left the leaderboard and your entry was deleted.'
+}
+
+// ---------------------------------------------------------------- turns
+
+const finishTurn = async ($: EngineInterface, e: TurnCompleteInput) => {
+  if (e.reason === 'answer' && !e.isAborted) {
+    const now = await $.clock.now()
+    await settle($, g => settleTurn(g, now))
+  }
+  const tally = (await read($, game)).live.turn
+  const endedAt = await $.clock.now()
+  await update($, game, g => ({ ...g, live: { ...g.live, turn: EMPTY_TURN, activeAt: endedAt } }))
+  await flush($)
+  if (tally.levelUp > 0 || tally.badges.length > 0) {
+    await placeRecap($, e.turnId, { xp: tally.xp, levelUp: tally.levelUp, badges: tally.badges, chest: 0 })
+  }
+  try {
+    await sync($)
+  } catch {
+    // The leaderboard is a nicety: an unreachable one waits for the next turn.
+  }
+}
+
+const rewardNote = (won: Reward | null, nothing: string) => {
+  if (won === null) {
+    return nothing
+  }
+  const extras = won.badges.length > 0 ? ` · new badge: ${won.badges.map(badgeName).join(', ')}` : ''
+
+  return `+${won.xp} XP${extras}${won.levelUp > 0 ? ` · level ${won.levelUp}!` : ''}`
+}
+
+const celebrateReward = async ($: EngineInterface, won: Reward | null, key: string) => {
+  if (won === null) {
+    return
+  }
+  if (!(await read($, isHidden))) {
+    announce($, { levelUp: won.levelUp, fresh: won.badges })
+  }
+  if (won.levelUp > 0 || won.badges.length > 0) {
+    await placeRecap($, `${key}-${await $.clock.now()}`, { xp: won.xp, levelUp: won.levelUp, badges: won.badges, chest: won.chest })
+  }
+  try {
+    await sync($, true)
+  } catch {
+    // Sent with the next turn instead.
+  }
+}
+
+const doClaim = async ($: EngineInterface) => {
+  // What this session earned but has not saved yet must count toward the quests.
+  await flush($)
+  const won = await claimQuests($)
+  await update($, note, () => rewardNote(won, 'No finished quest to claim yet.'))
+  await celebrateReward($, won, 'claim')
+
+  return won
+}
+
+const doChest = async ($: EngineInterface) => {
+  const won = await openChest($)
+  if (won !== null) {
+    await update($, chestWin, () => won.chest)
+    await update($, tab, () => 'chest' as Tab)
+  }
+  await update($, note, () => (won === null ? 'The chest is empty until tomorrow.' : ''))
+  await celebrateReward($, won, 'chest')
+
+  return won
+}
+
+const showTab = async ($: EngineInterface, next: Tab) => {
+  const current = await read($, tab)
+  const target = current === next ? 'none' : next
+  await update($, tab, () => target)
+  await update($, note, () => '')
+  if (target === 'ranks' && (await read($, seat)) !== null) {
+    await loadBoard($, (await read($, board))?.period ?? 'week')
+  }
+}
+
+// ---------------------------------------------------------------- the room
+
+const DECOR_KEY = 'decor'
+const SCENE_MAX_AGE_MS = 5 * 60 * 1000
+
+const loadDecor = async ($: EngineInterface) => {
+  const stored = toDecor(await $.store.get(DECOR_KEY))
+  await update($, decor, () => stored)
+}
+
+// The next choice in the slot that the level has unlocked, saved for every session.
+const cycleDecor = async ($: EngineInterface, slot: Slot, level: number) => {
+  const entry = DECOR.find(item => item.slot === slot)
+  if (entry === undefined) {
+    return
+  }
+  const current = await read($, decor)
+  const choices = entry.options.filter(option => option.level <= level)
+  const at = choices.findIndex(option => option.id === current[slot])
+  const picked = choices[(at + 1) % choices.length]
+  if (picked === undefined) {
+    return
+  }
+  const chosen: Decor = { ...current, [slot]: picked.id }
+  await update($, decor, () => chosen)
+  await $.store.set(DECOR_KEY, chosen)
+}
+
+// The room is drawn afresh only when something in it changed, or every few minutes: a drawing
+// that is handed over unchanged keeps running, and a fresh one starts where the old one was.
+let sceneCache = { key: '', source: '', madeAt: 0 }
+const sceneOf = (input: Nook) => {
+  const { now, ...rest } = input
+  const key = JSON.stringify(rest)
+  if (key !== sceneCache.key || now - sceneCache.madeAt >= SCENE_MAX_AGE_MS) {
+    sceneCache = { key, source: nookSvg(input), madeAt: now }
+  }
+
+  return sceneCache.source
+}
+
+let ticker: { cancel: () => void } | undefined
+
+// ---------------------------------------------------------------- the band
+
+const MEDALS = ['🥇', '🥈', '🥉']
+const RANK_ROWS = 5
+
+export const register: Register = on => {
+  on('session.start', async ($, e, next) => {
+    try {
+      await $.command.register({
+        name: 'quest',
+        description: 'Code Quest: level, quests, badges, daily chest and the leaderboard',
+        argumentHint: '[quests | claim | chest | badges | ranks | room | join <nickname> | leave | hide | show]',
+        immediate: true,
+      })
+      await refreshProfile($)
+      await loadSeat($)
+      await loadDecor($)
+      const startedAt = await $.clock.now()
+      await update($, game, g => ({ ...g, live: { ...g.live, activeAt: startedAt } }))
+      ticker?.cancel()
+      ticker = $.clock.every(SCENE_MAX_AGE_MS, () => {
+        update($, tick, n => n + 1).catch(() => undefined)
+      })
+    } catch (error) {
+      reportOnce($, error)
+    }
+
+    return next(e)
+  })
+
+  on('turn.start', async ($, e, next) => {
+    if (e.agentId === undefined) {
+      try {
+        const picked = SPINNER_WORDS[Math.floor(Math.random() * SPINNER_WORDS.length)] ?? ''
+        const now = await $.clock.now()
+        await update($, word, () => picked)
+        await update($, game, g => ({ ...g, live: { ...g.live, turn: EMPTY_TURN, mood: 'idle' as Mood, activeAt: now } }))
+        await refreshProfile($)
+        await loadDecor($)
+      } catch (error) {
+        reportOnce($, error)
+      }
+    }
+
+    return next(e)
+  })
+
+  // Watches only: the call runs and its result goes back exactly as the engine answered it.
+  on('tool.call', async ($, e, next) => {
+    const ran = await next(e)
+    try {
+      // A background run answers at launch, before anything has passed.
+      const command = e.tool === 'Bash' && e.run_in_background !== true ? unquoted(e.command) : ''
+      const outcome: Outcome = {
+        tool: String(e.tool),
+        isOk: ran.deny === undefined && ran.isError !== true,
+        milestone: command === '' ? undefined : MILESTONES.find(m => m.pattern.test(command)),
+        now: await $.clock.now(),
+      }
+      await settle($, g => settleTool(g, outcome))
+    } catch (error) {
+      reportOnce($, error)
+    }
+
+    return ran
+  })
+
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if (e.agentId === undefined) {
+      try {
+        await finishTurn($, e)
+      } catch (error) {
+        reportOnce($, error)
+      }
+    }
+
+    return done
+  })
+
+  on('session.end', async ($, e, next) => {
+    try {
+      await flush($)
+    } catch (error) {
+      reportOnce($, error)
+    }
+
+    return next(e)
+  })
+
+  on('command.run', { command: 'quest' }, async ($, e) => {
+    const [verb = '', ...rest] = e.args.trim().split(/\s+/)
+    const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
+    switch (verb.toLowerCase()) {
+      case 'hide':
+        await update($, isHidden, () => true)
+
+        return say('Code Quest is muted: the band, spinner words, toasts and cards are off. XP still counts. `/quest show` brings it back.')
+      case 'show':
+        await update($, isHidden, () => false)
+
+        return say('Code Quest is back.')
+      case 'claim':
+        return say(rewardNote(await doClaim($), 'No finished quest to claim yet.'))
+      case 'chest': {
+        const won = await doChest($)
+
+        return say(won === null ? 'The chest is empty until tomorrow.' : `The chest held +${won.chest} XP.`)
+      }
+      case 'join':
+        return say(await join($, rest.join(' ')))
+      case 'leave':
+        return say(await leave($))
+      case 'quests':
+      case 'badges':
+      case 'ranks':
+      case 'room': {
+        const wanted = verb.toLowerCase() as Tab
+        await update($, tab, () => wanted)
+        if (wanted === 'ranks' && (await read($, seat)) !== null) {
+          await loadBoard($, 'week')
+        }
+
+        return say(summaryOf(viewOf(await read($, game), await $.clock.now()), await read($, seat)))
+      }
+      default:
+        return say(summaryOf(viewOf(await read($, game), await $.clock.now()), await read($, seat)))
+    }
+  })
+
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    if (e.props.hasSurvey || (await read($, isHidden))) {
+      return next(e)
+    }
+    const now = await $.clock.now()
+    const v = viewOf(await read($, game), now)
+    const open = await read($, tab)
+    const said = await read($, note)
+    const joined = await read($, seat)
+    const isRoomy = e.props.bodyColumns >= 64
+    const hasArt = e.surface !== 'terminal'
+    const { Box, Button, Input, Progress, Text } = $.ui.resolve(e)
+    const art = (source: string, alt: string, width?: number, height?: number): RenderElement | null => {
+      if (!hasArt) {
+        return null
+      }
+      const { Svg } = $.ui.resolve(e)
+
+      return <Svg source={source} alt={alt} width={width} height={height} />
+    }
+    const ready = claimable(v)
+    const doneCount = v.quests.filter(quest => quest.isClaimed).length
+    const owned = BADGES.filter(badge => v.badges.includes(badge.id)).length
+    const stage = stageOf(v.level)
+    const room = await read($, decor)
+    await read($, tick)
+    const live = (await read($, game)).live
+    const scene = sceneOf({
+      level: v.level,
+      now,
+      isWorking: e.props.isWorking,
+      mood: live.mood,
+      moodAt: live.moodAt,
+      activeAt: live.activeAt,
+      tier: streakTier(v.streak),
+      keepsakes: keepsakesOf(v.badges),
+      isChestReady: v.isChestReady,
+      badges: owned,
+      quests: doneCount,
+      decor: room,
+    })
+
+    // The band has little height in an editor, so every panel is a handful of one-line rows.
+    let panel: RenderElement | null = null
+    if (open === 'quests') {
+      panel = (
+        <Box flexDirection="column">
+          {v.quests.map(quest => (
+            <Box key={quest.id} flexDirection="row" alignItems="center" gap={1}>
+              <Box flexGrow={1}>
+                <Progress
+                  label={quest.text}
+                  value={quest.done}
+                  max={quest.target}
+                  valueText={`${quest.done}/${quest.target}`}
+                  color={quest.isClaimed ? '#7FB685' : '#E09F4B'}
+                />
+              </Box>
+              {quest.isClaimed ? (
+                <Text color="success">✓ claimed</Text>
+              ) : quest.done >= quest.target ? (
+                <Button key={`claim-${quest.id}`} variant="primary" label={`Claim +${quest.reward}`} onPress={guarded($, () => doClaim($))} />
+              ) : (
+                <Text dimColor>{`+${quest.reward} XP`}</Text>
+              )}
+            </Box>
+          ))}
+        </Box>
+      )
+    } else if (open === 'badges') {
+      const upcoming = nextBadge(v)
+      panel = (
+        <Box flexDirection="column">
+          {art(gallerySvg(v), `${owned} of ${BADGES.length} badges earned`, 448, 116)}
+          {!hasArt &&
+            BADGES.map(badge => (
+              <Text key={badge.id} dimColor={!v.badges.includes(badge.id)}>
+                {v.badges.includes(badge.id) ? `★ ${badge.name}` : `· ${badge.name}: ${badge.hint}`}
+              </Text>
+            ))}
+          {upcoming !== undefined && (
+            <Text dimColor>
+              {`Next: ${upcoming.badge.name}, ${upcoming.badge.hint.toLowerCase()}` +
+                (upcoming.progress === null ? '' : ` (${Math.min(upcoming.progress[0], upcoming.progress[1])}/${upcoming.progress[1]})`)}
+            </Text>
+          )}
+        </Box>
+      )
+    } else if (open === 'ranks') {
+      const shown = await read($, board)
+      const period = shown?.period ?? 'week'
+      panel =
+        joined === null ? (
+          <Box flexDirection="column">
+            <Text>Join the global leaderboard. Only your nickname, level, XP, streak and badge count are shared.</Text>
+            <Input
+              key="nickname"
+              placeholder="Nickname, then Enter (or /quest join <name>)"
+              submitLabel="Join"
+              onSubmit={value =>
+                void guarded($, async () => {
+                  const answer = await join($, value)
+                  await update($, note, () => answer)
+                })()
+              }
+            />
+          </Box>
+        ) : (
+          <Box flexDirection="column">
+            <Box flexDirection="row" alignItems="center" gap={1}>
+              <Button key="period-week" label="This week" dimColor={period !== 'week'} onPress={guarded($, () => loadBoard($, 'week'))} />
+              <Button key="period-all" label="All time" dimColor={period !== 'all'} onPress={guarded($, () => loadBoard($, 'all'))} />
+              <Box flexGrow={1} />
+              <Text dimColor>{`you: ${joined.name}`}</Text>
+            </Box>
+            {shown === null ? (
+              <Text dimColor>Loading…</Text>
+            ) : shown.error !== '' ? (
+              <Text color="error">{shown.error}</Text>
+            ) : shown.rows.length === 0 ? (
+              <Text dimColor>Nobody has scored this week yet. Be the first.</Text>
+            ) : (
+              shown.rows.slice(0, RANK_ROWS).map(row => {
+                const isMe = row.name === joined.name
+
+                return (
+                  <Box key={`row-${row.rank}-${row.name}`} flexDirection="row" gap={1}>
+                    <Text tabular>{row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}</Text>
+                    <Box flexGrow={1}>
+                      <Text bold={isMe} color={isMe ? 'claude' : undefined} wrap="truncate-end">
+                        {row.name}
+                      </Text>
+                    </Box>
+                    <Text dimColor>{`Lv ${row.level}`}</Text>
+                    <Text tabular>{`${row.xp} XP`}</Text>
+                    {isRoomy && <Text dimColor>{`🔥${row.streak}`}</Text>}
+                  </Box>
+                )
+              })
+            )}
+            {shown !== null && shown.me !== null && !shown.rows.slice(0, RANK_ROWS).some(row => row.name === joined.name) && (
+              <Text color="claude">{`You: #${shown.me.rank} · ${shown.me.xp} XP`}</Text>
+            )}
+          </Box>
+        )
+    } else if (open === 'room') {
+      const upcoming = DECOR.flatMap(entry => entry.options.filter(option => option.level > v.level))
+        .sort((a, b) => a.level - b.level)
+        .slice(0, 3)
+      panel = (
+        <Box flexDirection="column">
+          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+            {DECOR.map(entry => {
+              const chosen = entry.options.find(option => option.id === room[entry.slot]) ?? entry.options[0]
+              const choices = entry.options.filter(option => option.level <= v.level).length
+              const nextAt = entry.options.find(option => option.level > v.level)?.level
+              const hint = choices > 1 ? ' ▸' : nextAt === undefined ? '' : ` · Lv ${nextAt}`
+
+              return (
+                <Button
+                  key={`decor-${entry.slot}`}
+                  label={`${entry.label}: ${chosen?.name ?? ''}${hint}`}
+                  dimColor={choices <= 1}
+                  onPress={guarded($, () => cycleDecor($, entry.slot, v.level))}
+                />
+              )
+            })}
+          </Box>
+          <Text dimColor>
+            {upcoming.length > 0
+              ? `Press to change. Next unlocks: ${upcoming.map(option => `${option.name} at Lv ${option.level}`).join(' · ')}`
+              : 'Press to change. Everything is unlocked.'}
+          </Text>
+        </Box>
+      )
+    } else if (open === 'chest') {
+      const won = await read($, chestWin)
+      panel = (
+        <Box flexDirection="row" alignItems="center" gap={2}>
+          {art(chestSvg(won), `The chest held ${won} XP`, 112, 84)}
+          <Box flexDirection="column">
+            <Text bold color="#E7B76B">{`Daily chest: +${won} XP`}</Text>
+            <Text dimColor>A new chest waits on the sill tomorrow.</Text>
+          </Box>
+        </Box>
+      )
+    }
+
+    const status = (
+      <Box flexDirection="column" flexGrow={1} minWidth={30}>
+        <Box flexDirection="row" alignItems="center" gap={1}>
+          <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
+          {isRoomy && <Text dimColor>{`${v.title} · ${stage.name}`}</Text>}
+          <Box flexGrow={1} />
+          {v.streak > 0 && <Text color="#E09F4B">{`🔥 ${v.streak}d`}</Text>}
+          {v.combo >= 3 && <Text color="#67C5B8">{`⚡ ${v.combo}`}</Text>}
+          {isRoomy && <Text dimColor>{`+${v.todayXp} today`}</Text>}
+        </Box>
+        <Progress label="XP" value={v.into} max={v.need} valueText={`${v.into}/${v.need}`} color={hasArt ? '#E09F4B' : 'warning'} />
+        <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+          <Button
+            key="tab-quests"
+            label={ready.length > 0 ? `Quests ${doneCount}/3 ●` : `Quests ${doneCount}/3`}
+            variant={ready.length > 0 || open === 'quests' ? 'primary' : undefined}
+            dimColor={open !== 'quests' && ready.length === 0}
+            onPress={guarded($, () => showTab($, 'quests'))}
+          />
+          <Button
+            key="tab-badges"
+            label={`Badges ${owned}/${BADGES.length}`}
+            variant={open === 'badges' ? 'primary' : undefined}
+            dimColor={open !== 'badges'}
+            onPress={guarded($, () => showTab($, 'badges'))}
+          />
+          <Button
+            key="tab-room"
+            label="Room"
+            variant={open === 'room' ? 'primary' : undefined}
+            dimColor={open !== 'room'}
+            onPress={guarded($, () => showTab($, 'room'))}
+          />
+          <Button
+            key="tab-ranks"
+            label="Ranks"
+            variant={open === 'ranks' ? 'primary' : undefined}
+            dimColor={open !== 'ranks'}
+            onPress={guarded($, () => showTab($, 'ranks'))}
+          />
+          {v.isChestReady && <Button key="chest" variant="primary" label="Open chest" onPress={guarded($, () => doChest($))} />}
+          {open !== 'none' && <Button key="close" label="✕" dimColor onPress={guarded($, () => update($, tab, () => 'none' as Tab))} />}
+        </Box>
+      </Box>
+    )
+
+    return (
+      <Box flexDirection="column">
+        <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+          {art(scene, `The Lantern Nook: your ${stage.name} companion's room`, 300, 72)}
+          {status}
+        </Box>
+        {said !== '' && <Text color="#E7B76B">{said}</Text>}
+        {panel}
+      </Box>
+    )
+  })
+
+  // On the desktop the word is the step's real text (`Creating notes.md`), so it stays.
+  on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
+    if (e.props.message !== null || e.surface === 'desktop' || (await read($, isHidden))) {
+      return next(e)
+    }
+    const picked = await read($, word)
+
+    return picked === '' ? next(e) : next({ ...e, props: { ...e.props, word: picked } })
+  })
+
+  on('ui.render', { component: 'Placed' }, async ($, e, next) => {
+    if (e.props.plugin !== 'code-quest') {
+      return next(e)
+    }
+    const { value: recap } = await $.state.get({ ...recaps, id: e.props.id })
+    if (recap === undefined) {
+      return next(e)
+    }
+    const names = recap.badges.map(badgeName).join(', ')
+    const title = recap.levelUp > 0 ? `Level up: Lv ${recap.levelUp} · ${titleOf(recap.levelUp)}` : `New badge: ${names}`
+    const { Box, Text } = $.ui.resolve(e)
+    let picture: RenderElement | null = null
+    if (e.surface !== 'terminal') {
+      const { Svg } = $.ui.resolve(e)
+      picture = <Svg source={celebrationSvg(recap.levelUp > 0 ? String(recap.levelUp) : '★')} alt={title} width={56} height={56} />
+    }
+
+    return (
+      <Box flexDirection="row" alignItems="center" gap={2} borderStyle="round" borderColor="warning" paddingX={1}>
+        {picture}
+        <Box flexDirection="column">
+          <Text bold color="warning">{title}</Text>
+          {recap.levelUp > 0 && recap.badges.length > 0 && <Text>{`New badge: ${names}`}</Text>}
+          {recap.levelUp > 0 && stageOf(recap.levelUp).from === recap.levelUp && recap.levelUp > 1 && (
+            <Text color="claude">{`Your companion evolved into a ${stageOf(recap.levelUp).name}!`}</Text>
+          )}
+          <Text dimColor>{recap.chest > 0 ? `Daily chest +${recap.xp} XP` : `This turn +${recap.xp} XP`}</Text>
+        </Box>
+      </Box>
+    )
+  })
+}
