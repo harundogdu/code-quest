@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, RenderElement, TurnCompleteInput } from 'claude-code'
+import type { EngineInterface, Register, RenderElement, RenderSurface, TurnCompleteInput } from 'claude-code'
 
-import { DECOR, DEFAULT_DECOR, GOLD, MOTION_OFF, celebrationSvg, chestSvg, keepsakesOf, nookSvg, stageOf, streakTier, toDecor } from './art'
-import type { Nook, Slot } from './art'
+import { DECOR, DEFAULT_DECOR, GOLD, MOTION_OFF, celebrationSvg, chestSvg, keepsakesOf, nookSvg, skyEventOf, stageOf, streakTier, toDecor } from './art'
+import type { Nook, SkyEvent, Slot } from './art'
 import type { Board, BoardRow, Counts, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
 
 // ---------------------------------------------------------------- rules
@@ -474,6 +474,8 @@ const viewOf = (g: Game, now: number) => {
     combo: live.combo,
     bestCombo: Math.max(shown.bestCombo, live.combo),
     todayXp,
+    today,
+    todayCombo,
     counts: shown.counts,
     badges: shown.badges,
     quests,
@@ -522,7 +524,7 @@ const lockedByProgress = (v: View) => {
 
 const nextBadge = (v: View) => lockedByProgress(v)[0]
 
-const summaryOf = (v: View, joined: Seat | null) => {
+const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null) => {
   const c = v.counts
   const owned = new Set(v.badges)
 
@@ -533,6 +535,7 @@ const summaryOf = (v: View, joined: Seat | null) => {
     '',
     `Turns ${c.turns} · Edits ${c.edits} · Tests ${c.tests} · Commits ${c.commits} · Pushes ${c.pushes} · PRs ${c.prs} · Builds ${c.builds}`,
     '',
+    ...(sky === null ? [] : [`Sky: ${sky.label}`, '']),
     '**Today’s quests**',
     '',
     ...v.quests.map(
@@ -548,7 +551,31 @@ const summaryOf = (v: View, joined: Seat | null) => {
       ? 'Leaderboard: not joined. `/quest join <nickname>` shares only your nickname, level, XP, streak and badge count.'
       : `Leaderboard: playing as **${joined.name}**. \`/quest leave\` removes you.`,
     '',
-    '`/quest claim` · `/quest chest` · `/quest ranks` · `/quest hide` · `/quest show`',
+    '`/quest claim` · `/quest chest` · `/quest card` · `/quest ranks` · `/quest hide` · `/quest show`',
+  ].join('\n')
+}
+
+const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+
+// Today as a few plain lines to paste into a chat: counts and the room only, never a path, a
+// repository or the nickname.
+const cardOf = (v: View, sky: SkyEvent | null) => {
+  const owned = BADGES.filter(badge => v.badges.includes(badge.id)).length
+  const today = [
+    `+${v.todayXp} XP`,
+    v.today.turns > 0 ? plural(v.today.turns, 'turn') : '',
+    v.today.tests > 0 ? plural(v.today.tests, 'test run') : '',
+    v.today.commits > 0 ? plural(v.today.commits, 'commit') : '',
+    v.today.prs > 0 ? plural(v.today.prs, 'pull request') : '',
+    v.todayCombo >= 3 ? `best combo ${v.todayCombo}` : '',
+    `quests ${v.quests.filter(quest => quest.isClaimed).length}/${QUESTS_A_DAY}`,
+  ]
+
+  return [
+    `Code Quest · Lv ${v.level} ${v.title} · ${stageOf(v.level).name} companion`,
+    [v.streak > 0 ? `${v.streak}-day streak` : '', `${owned}/${BADGES.length} badges`].filter(part => part !== '').join(' · '),
+    `Today: ${today.filter(part => part !== '').join(' · ')}`,
+    ...(sky === null ? [] : [`Sky: ${sky.label}`]),
   ].join('\n')
 }
 
@@ -1034,6 +1061,25 @@ const doChest = async ($: EngineInterface) => {
   return won
 }
 
+const copyCard = async ($: EngineInterface, surface?: RenderSurface) => {
+  const now = await $.clock.now()
+  const text = cardOf(viewOf(await read($, game), now), skyEventOf(now))
+  const copied = await $.ui.copy({ text, surface })
+
+  return { text, isCopied: copied.isCopied }
+}
+
+const pressCopyCard = async ($: EngineInterface, surface: RenderSurface) => {
+  const { isCopied } = await copyCard($, surface)
+  await update($, note, () => (isCopied ? 'Today’s card is on the clipboard.' : 'The card could not be copied here. /quest card prints it.'))
+}
+
+const summaryNow = async ($: EngineInterface) => {
+  const now = await $.clock.now()
+
+  return summaryOf(viewOf(await read($, game), now), await read($, seat), skyEventOf(now))
+}
+
 const showTab = async ($: EngineInterface, next: Tab) => {
   const current = await read($, tab)
   const target = current === next ? 'none' : next
@@ -1098,7 +1144,7 @@ export const register: Register = on => {
       await $.command.register({
         name: 'quest',
         description: 'Code Quest: level, quests, badges, daily chest and the leaderboard',
-        argumentHint: '[quests | claim | chest | badges | ranks | room | join <nickname> | leave | hide | show]',
+        argumentHint: '[quests | claim | chest | card | badges | ranks | room | join <nickname> | leave | hide | show]',
         immediate: true,
       })
       await refreshProfile($)
@@ -1196,6 +1242,9 @@ export const register: Register = on => {
 
         return say(won === null ? 'The chest is empty until tomorrow.' : `The chest held +${won.chest} XP.`)
       }
+      case 'card':
+        // Printed either way, so a surface without a clipboard still has the text to select.
+        return say((await copyCard($)).text)
       case 'join':
         return say(await join($, rest.join(' ')))
       case 'leave':
@@ -1210,10 +1259,10 @@ export const register: Register = on => {
           await loadBoard($, 'week')
         }
 
-        return say(summaryOf(viewOf(await read($, game), await $.clock.now()), await read($, seat)))
+        return say(await summaryNow($))
       }
       default:
-        return say(summaryOf(viewOf(await read($, game), await $.clock.now()), await read($, seat)))
+        return say(await summaryNow($))
     }
   })
 
@@ -1238,6 +1287,9 @@ export const register: Register = on => {
       return <Svg source={source} alt={alt} width={width} height={height} />
     }
     const ready = claimable(v)
+    const sky = skyEventOf(now)
+    // A daytime sight is gone by evening; a night one is worth a look later, so it stays all day.
+    const skyLine = sky !== null && (sky.isNight || new Date(now).getHours() < 19) ? sky.short : ''
     const doneCount = v.quests.filter(quest => quest.isClaimed).length
     const owned = BADGES.filter(badge => v.badges.includes(badge.id)).length
     const stage = stageOf(v.level)
@@ -1284,6 +1336,10 @@ export const register: Register = on => {
               )}
             </Box>
           ))}
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Box flexGrow={1} />
+            <Button key="copy-card" label="Copy today’s card" onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
+          </Box>
         </Box>
       )
     } else if (open === 'badges') {
@@ -1416,6 +1472,11 @@ export const register: Register = on => {
         <Box flexDirection="row" alignItems="center" gap={1}>
           <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
           {isRoomy && <Text dimColor>{`${v.title} · ${stage.name}`}</Text>}
+          {isRoomy && hasArt && skyLine !== '' && (
+            <Text color="#8FB4D8" wrap="truncate-end">
+              {skyLine}
+            </Text>
+          )}
           <Box flexGrow={1} />
           {pace !== '' && <Text dimColor>{pace}</Text>}
         </Box>

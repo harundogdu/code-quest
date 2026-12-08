@@ -419,7 +419,11 @@ const KEYFRAMES =
   '@keyframes clouds{0%,18%{opacity:.1}28%,72%{opacity:.7}82%,100%{opacity:.1}}' +
   '@keyframes bulb{0%,100%{opacity:.8}50%{opacity:1}}' +
   '@keyframes cap{0%,24.9%{opacity:1}25%,100%{opacity:0}}' +
-  '@keyframes snow{from{transform:translate(0,-8px)}to{transform:translate(4px,66px)}}'
+  '@keyframes snow{from{transform:translate(0,-8px)}to{transform:translate(4px,66px)}}' +
+  // A shower's streak stays a second, slower than the lone shooting star, so it reads as a fall, not a flicker.
+  '@keyframes meteor{0%{transform:translate(0,0);opacity:0}2%{opacity:1}12%{transform:translate(-46px,26px);opacity:0}100%{opacity:0;transform:translate(-46px,26px)}}' +
+  '@keyframes aurora{0%,100%{transform:translateX(0);opacity:.55}50%{transform:translateX(-12px);opacity:1}}' +
+  '@keyframes balloon{0%,100%{transform:translate(0,0)}50%{transform:translate(36px,-5px)}}'
 
 type FaceName = 'idle' | 'sleep' | 'cheer' | 'sad' | 'work'
 
@@ -490,7 +494,138 @@ const timelineOf = (n: Nook): Seg[] => {
 
 type Lock = (period: number, shift?: number) => string
 
-const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, isWinter: boolean) => {
+// ---------------------------------------------------------------- the shared sky
+// Everyone's window shows the same sky on the same date: the real moon, the real meteor showers,
+// and now and then a comet, the northern lights, a rainbow or a balloon picked from the date.
+
+const SYNODIC_DAYS = 29.530588853
+const A_NEW_MOON = Date.UTC(2000, 0, 6, 18, 14)
+const DAY_MS = 86_400_000
+
+// 0 is a new moon, 0.5 a full one; the mean month, so within a day of the real one.
+export const moonPhase = (ms: number) => ((((ms - A_NEW_MOON) / DAY_MS / SYNODIC_DAYS) % 1) + 1) % 1
+
+// The peak nights of the yearly showers, as [month, first day, last day, name].
+const SHOWERS: ReadonlyArray<readonly [number, number, number, string]> = [
+  [0, 3, 4, 'Quadrantids'],
+  [3, 22, 23, 'Lyrids'],
+  [7, 12, 13, 'Perseids'],
+  [9, 21, 22, 'Orionids'],
+  [10, 17, 18, 'Leonids'],
+  [11, 13, 14, 'Geminids'],
+]
+
+export type SkyEventId = 'meteors' | 'fullmoon' | 'comet' | 'aurora' | 'rainbow' | 'balloon'
+// `label` is for the card and the summary; `short` fits beside the level in the band.
+export type SkyEvent = { id: SkyEventId; label: string; short: string; isNight: boolean }
+
+const RARE: readonly SkyEvent[] = [
+  { id: 'comet', label: 'A comet tonight', short: 'Comet tonight', isNight: true },
+  { id: 'aurora', label: 'Northern lights tonight', short: 'Northern lights', isNight: true },
+  { id: 'rainbow', label: 'A rainbow today', short: 'Rainbow', isNight: false },
+  { id: 'balloon', label: 'A balloon drifting by today', short: 'Balloon', isNight: false },
+]
+// About one day in three brings one of the rare sights.
+const RARE_EVERY = 3
+
+export const skyEventOf = (ms: number): SkyEvent | null => {
+  const d = new Date(ms)
+  const shower = SHOWERS.find(([month, from, to]) => d.getMonth() === month && d.getDate() >= from && d.getDate() <= to)
+  if (shower !== undefined) {
+    return { id: 'meteors', label: `${shower[3]} meteor shower tonight`, short: `${shower[3]} tonight`, isNight: true }
+  }
+  const dawn = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const dusk = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime()
+  if (moonPhase(dawn) < 0.5 && moonPhase(dusk) >= 0.5) {
+    return { id: 'fullmoon', label: 'Full moon tonight', short: 'Full moon', isNight: true }
+  }
+  // FNV-1a with a final mix: neighbouring dates land far apart.
+  let seed = 2166136261
+  for (const ch of `sky ${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`) {
+    seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619)
+  }
+  seed = Math.imul(seed ^ (seed >>> 16), 2246822507)
+  seed = Math.imul(seed ^ (seed >>> 13), 3266489909)
+  seed = (seed ^ (seed >>> 16)) >>> 0
+  if (seed % RARE_EVERY !== 0) {
+    return null
+  }
+
+  return RARE[Math.floor(seed / RARE_EVERY) % RARE.length] ?? null
+}
+
+// The moon as it is tonight: the lit part over a faint whole disc, waxing on the right.
+const moonArt = (phase: number) => {
+  const rx = 8.9
+  const ry = 5.5
+  const inner = (rx * Math.abs(Math.cos(2 * Math.PI * phase))).toFixed(2)
+  const isCrescent = phase < 0.25 || phase > 0.75
+  const lit = `<path d="M0 ${-ry}A${rx} ${ry} 0 0 1 0 ${ry}A${inner} ${ry} 0 0 ${isCrescent ? 0 : 1} 0 ${-ry}z" fill="#E8E2C8"/>`
+  const glow = Math.abs(phase - 0.5) < 0.2 ? `<ellipse rx="15" ry="9.3" fill="#E8E2C8" opacity=".14"/>` : ''
+
+  return (
+    glow +
+    `<ellipse rx="${rx}" ry="${ry}" fill="#3A4560" opacity=".55"/>` +
+    (phase < 0.5 ? lit : `<g transform="scale(-1 1)">${lit}</g>`)
+  )
+}
+
+const eventArt = (event: SkyEvent | null, lock: Lock) => {
+  switch (event?.id) {
+    case 'meteors':
+      return (
+        '<g class="night">' +
+        [[248, 14], [284, 12], [318, 20], [266, 24], [302, 28]]
+          .map(
+            ([x, y], i) =>
+              `<path d="M${x} ${y}l10-6" stroke="#FFF6D8" stroke-width="1.1" stroke-linecap="round" style="animation:meteor 9s ease-out ${lock(9, i * 1.8)} infinite"/>`,
+          )
+          .join('') +
+        '</g>'
+      )
+    case 'comet':
+      return (
+        '<g class="night">' +
+        '<linearGradient id="ct" gradientUnits="userSpaceOnUse" x1="298" y1="25" x2="258" y2="12"><stop offset="0" stop-color="#FFF8E0" stop-opacity=".9"/><stop offset="1" stop-color="#FFF8E0" stop-opacity="0"/></linearGradient>' +
+        '<path d="M298 23.6L258 12l39 13.4z" fill="url(#ct)"/><path d="M298 24.6L262 18l35.6 7.4z" fill="url(#ct)" opacity=".5"/>' +
+        '<circle cx="298" cy="24.6" r="3.6" fill="#FFF8E0" opacity=".22"/><circle class="star" cx="298" cy="24.6" r="1.5" fill="#FFFBEA"/>' +
+        '</g>'
+      )
+    case 'aurora':
+      return (
+        '<g class="night"><g opacity=".6"><g class="aurora">' +
+        '<path d="M200 22q14-9 28 0t28 0 28 0 28 0 28 0 28 0" fill="none" stroke="#5FE0B0" stroke-width="4" stroke-linecap="round" opacity=".7"/>' +
+        '<path d="M200 31q14-6 28 0t28 0 28 0 28 0 28 0 28 0" fill="none" stroke="#7FC8E8" stroke-width="3" stroke-linecap="round" opacity=".45"/>' +
+        '<path d="M200 15q14-5 28 0t28 0 28 0 28 0 28 0 28 0" fill="none" stroke="#B48CE0" stroke-width="2" stroke-linecap="round" opacity=".35"/>' +
+        '</g></g></g>'
+      )
+    case 'rainbow':
+      return (
+        '<g class="daysky"><g opacity=".5">' +
+        ['#E86A5C', '#F0A24E', '#F2D46B', '#7BC47F', '#6AA8E0', '#9A7FD1']
+          .map((color, i) => {
+            const r = 46 - i * 3
+
+            return `<path d="M${276 - r} 72a${r} ${r} 0 0 1 ${2 * r} 0" fill="none" stroke="${color}" stroke-width="3.2"/>`
+          })
+          .join('') +
+        '</g></g>'
+      )
+    case 'balloon':
+      return (
+        '<g class="daysky"><g class="balloon">' +
+        '<path d="M246 18c-4.4 0-6.6 3.2-6.6 6.4 0 3.4 3.4 5.6 5.4 7.4h2.4c2-1.8 5.4-4 5.4-7.4 0-3.2-2.2-6.4-6.6-6.4z" fill="#E5655A"/>' +
+        '<path d="M246 18c-1.6 1.4-2.4 3.8-2.4 6.4 0 3.2 1.2 5.4 2.4 7.4 1.2-2 2.4-4.2 2.4-7.4 0-2.6-.8-5-2.4-6.4z" fill="#FFCF70"/>' +
+        '<path d="M244.8 31.8l.6 2.4M247.2 31.8l-.6 2.4" stroke="#5B4233" stroke-width=".5"/>' +
+        '<rect x="244.9" y="34" width="2.2" height="1.8" rx=".4" fill="#7A5236"/>' +
+        '</g></g>'
+      )
+    default:
+      return ''
+  }
+}
+
+const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, isWinter: boolean, now: number) => {
   const layer = (id: string, top: string, bottom: string, cls: string) =>
     `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>` +
     `<rect class="${cls}" x="214" y="10" width="112" height="60" fill="url(#${id})"/>`
@@ -540,8 +675,9 @@ const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, 
     // Sun and moon on one wheel turning once a day, pivot under the hills; each counter-turns to stay upright.
     '<g transform="translate(270 104) scale(.62 1)"><g class="orbit">' +
     '<g transform="translate(0 -86)"><g class="counter"><ellipse rx="9.7" ry="6" fill="#FFE29A"/><ellipse rx="15" ry="9.3" fill="#FFE29A" opacity=".18"/></g></g>' +
-    '<g transform="translate(0 86)"><g class="counter"><ellipse rx="8.9" ry="5.5" fill="#E8E2C8"/><ellipse cx="3.6" cy="-1.6" rx="7.4" ry="4.6" fill="#1A2440"/></g></g>' +
+    `<g transform="translate(0 86)"><g class="counter">${moonArt(moonPhase(now))}</g></g>` +
     '</g></g>' +
+    eventArt(skyEventOf(now), lock) +
     '<g class="clouds"><g class="cloud"><ellipse cx="236" cy="24" rx="12" ry="4" fill="#DDE6EE" opacity=".6"/><ellipse cx="244" cy="21" rx="7" ry="4" fill="#DDE6EE" opacity=".6"/></g>' +
     '<g class="cloud cloud2"><ellipse cx="226" cy="36" rx="9" ry="3" fill="#DDE6EE" opacity=".45"/></g></g>' +
     '<g class="daysky"><g class="bird"><g class="wings"><path d="M200 34l4 2 4-2M206 30l3 1.5 3-1.5" fill="none" stroke="#2B3140" stroke-width="1.1" stroke-linecap="round"/></g></g></g>' +
@@ -833,6 +969,7 @@ export const nookSvg = (n: Nook) => {
     `.fly{animation:${loop('wander', 9.5)}}.fly2{animation:${loop('wander', 11, 'ease-in-out', 4.7)}}` +
     `.rain{animation:${loop('rain', 1.6, 'linear')}}.r2{animation-delay:${lock(1.6, 0.5)}}.r3{animation-delay:${lock(1.6, 1.1)}}` +
     `.halo{animation:${loop('halo', 4.5)}}.cap{animation:${daily('cap')}}` +
+    `.aurora{animation:${loop('aurora', 14)}}.balloon{animation:${loop('balloon', 70)}}` +
     `.scarf{transform-box:fill-box;transform-origin:50% 0;animation:${loop('sway', 6.5)}}` +
     `.curtain{transform-box:fill-box;transform-origin:50% 0;animation:${loop('sway', 11)}}.curtain2{animation:${loop('sway', 13, 'ease-in-out', 5)}}` +
     `.flame{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('flicker', 2.6)}}` +
@@ -950,7 +1087,7 @@ export const nookSvg = (n: Nook) => {
     '<clipPath id="room"><rect width="400" height="96" rx="10"/></clipPath></defs>' +
     '<g clip-path="url(#room)">' +
     `<rect x="0" y="0" width="400" height="96" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
-    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter) +
+    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter, n.now) +
     flowersArt(n.quests, lock) +
     petArt(n.decor.pet) +
     lanterns +

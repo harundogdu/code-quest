@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { DEFAULT_DECOR, keepsakesOf, nookSvg } from '../hooks/art'
+import { DEFAULT_DECOR, keepsakesOf, moonPhase, nookSvg, skyEventOf } from '../hooks/art'
 
 const BAND = {
   plugin: 'code-quest',
@@ -460,6 +460,104 @@ test('the busiest room stays well under the 131072-character drawing limit', () 
   for (const level of [1, 5, 12, 21, 31]) {
     expect(roomAt(new Date(2026, 11, 24, 21, 0), level).length).toBeLessThan(131072 / 2)
   }
+  // Every December night, snow and the shared sky together.
+  for (let date = 1; date <= 31; date += 1) {
+    expect(roomAt(new Date(2026, 11, date, 21, 0)).length).toBeLessThan(131072 / 2)
+  }
+})
+
+// Each day of 2027 at nine in the evening.
+const YEAR = Array.from({ length: 365 }, (_, i) => new Date(2027, 0, 1 + i, 21, 0))
+const skyOn = (when: Date) => skyEventOf(when.getTime())?.id ?? 'none'
+
+test('the moon keeps its real phase: new at the solar eclipses, full at the lunar ones', () => {
+  const off = (phase: number, want: number) => Math.min(Math.abs(phase - want), 1 - Math.abs(phase - want))
+  for (const at of [Date.UTC(2017, 7, 21, 18, 30), Date.UTC(2024, 3, 8, 18, 21), Date.UTC(2026, 7, 12, 17, 46)]) {
+    expect(off(moonPhase(at), 0)).toBeLessThan(0.03)
+  }
+  for (const at of [Date.UTC(2022, 10, 8, 11, 0), Date.UTC(2025, 2, 14, 6, 58), Date.UTC(2026, 2, 3, 11, 33)]) {
+    expect(off(moonPhase(at), 0.5)).toBeLessThan(0.03)
+  }
+})
+
+test('the sky is the same for everyone on a date: showers on their nights, a rare sight now and then', () => {
+  expect(skyEventOf(new Date(2026, 11, 13, 9, 0).getTime())?.label).toBe('Geminids meteor shower tonight')
+  expect(skyOn(new Date(2027, 7, 12, 23, 0))).toBe('meteors')
+  for (const day of YEAR.slice(0, 90)) {
+    expect(skyOn(new Date(day.getFullYear(), day.getMonth(), day.getDate(), 7, 0))).toBe(skyOn(day))
+  }
+  const seen = YEAR.map(skyOn)
+  const count = (id: string) => seen.filter(item => item === id).length
+  expect(count('fullmoon')).toBeGreaterThan(10)
+  expect(count('fullmoon')).toBeLessThan(14)
+  for (const id of ['comet', 'aurora', 'rainbow', 'balloon']) {
+    expect(count(id)).toBeGreaterThan(10)
+  }
+  expect(count('none')).toBeGreaterThan(180)
+})
+
+test('each sight is drawn in the window, and a plain day draws none of them', () => {
+  const marks: Record<string, string> = {
+    meteors: 'animation:meteor 9s',
+    comet: 'id="ct"',
+    aurora: 'class="aurora"',
+    rainbow: '#9A7FD1',
+    balloon: 'class="balloon"',
+  }
+  for (const [id, mark] of Object.entries(marks)) {
+    const day = YEAR.find(when => skyOn(when) === id) ?? new Date(0)
+    expect(skyOn(day)).toBe(id)
+    expect(roomAt(day)).toContain(mark)
+  }
+  const plain = roomAt(YEAR.find(when => skyOn(when) === 'none') ?? new Date(0))
+  for (const mark of Object.values(marks)) {
+    expect(plain).not.toContain(mark)
+  }
+})
+
+test('the band names the sky, and the card goes to the clipboard with counts but no nickname', async ($, on) => {
+  const copied: string[] = []
+  engine(on)
+  on('ui.copy', (_, e) => {
+    copied.push(e.text)
+
+    return { value: { isCopied: true } }
+  })
+  mock.store(on, {
+    profile: { xp: 400, day: '2026-12-13', todayXp: 60, streak: 3, bestStreak: 3, today: { turns: 4, tests: 2, commits: 1 }, badges: ['first-step'] },
+    player: { id: 'p-1', name: 'Harun', token: 'a'.repeat(64) },
+  })
+  mock.clock(on, { now: new Date(2026, 11, 13, 21, 0).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: /^Geminids tonight$/ })).toBeDefined()
+  await band.press({ key: 'tab-quests' })
+  await band.unmount()
+
+  const quests = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await quests.press({ key: 'copy-card' })
+  await quests.unmount()
+  expect(copied.length).toBe(1)
+  const card = copied[0] ?? ''
+  expect(card).toBe(
+    [
+      'Code Quest · Lv 3 Junior · Egg companion',
+      '3-day streak · 1/15 badges',
+      'Today: +60 XP · 4 turns · 2 test runs · 1 commit · quests 0/3',
+      'Sky: Geminids meteor shower tonight',
+    ].join('\n'),
+  )
+  expect(card).not.toContain('Harun')
+
+  const told = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await told.find({ type: 'Text', text: /on the clipboard/ })).toBeDefined()
+  await told.unmount()
+
+  const printed = await $.command.run(typed('card'))
+  expect(printed.text).toBe(card)
+  const summary = await $.command.run(typed(''))
+  expect(summary.text).toContain('Sky: Geminids meteor shower tonight')
 })
 
 test('the badge wall shows what was earned, the three closest, and a count of the rest', async ($, on) => {
