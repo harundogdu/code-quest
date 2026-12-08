@@ -75,8 +75,8 @@ what the new one saved.
   ![The badge wall: three earned medals, three in progress and nine more to go](docs/badges.png)
 - **Daily chest.** Open it once a day for a handful of bonus XP.
 - **Keepsakes.** The chest may also hold a keepsake, and your first one always does. There are ten to collect, from
-  a rubber duck to a dragon egg, in three rarities: common, rare and legendary. The newest three stand on the shelf
-  in your room, and the badges panel shows the whole collection.
+  a rubber duck to a dragon egg, in three rarities: common, rare and legendary. The newest ones stand on the shelf in
+  your room beside your badge keepsakes, and the badges panel shows the whole collection.
 - **Agents at work.** While Claude runs subagents or teammates, a strip under the room lists each one: its type,
   its latest progress line and how many minutes it has been at work, with a count of the finished ones. A little
   helper bot stands on the desk for each, up to three. The strip goes away when they are done. Agents started by a

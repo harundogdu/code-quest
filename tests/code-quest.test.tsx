@@ -782,8 +782,11 @@ test('agents at work show under the room and as helpers in it, and go when they 
   await band.unmount()
 })
 
-test('the terminal shows the agents as text', async ($, on) => {
-  const agents = [agentAt('a1', 'running', 'Searching the codebase', 0)]
+test('the terminal shows the agents as text, a teammate by its name', async ($, on) => {
+  const agents: AgentInfo[] = [
+    agentAt('a1', 'running', 'Searching the codebase', 0),
+    { ...agentAt('t1', 'running', 'Reviewing', 0), kind: 'in_process_teammate', type: 'teammate', name: 'reviewer' },
+  ]
   engine(on, [], [], [], () => agents)
   mock.store(on)
   mock.clock(on, { now: NOW })
@@ -792,6 +795,8 @@ test('the terminal shows the agents as text', async ($, on) => {
   const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
   expect(await band.find({ type: 'Text', text: 'Searching the codebase' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: '<1m' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: 'reviewer' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: 'teammate' })).toBeUndefined()
   expect(await band.find({ type: 'Svg' })).toBeUndefined()
   await band.unmount()
 })

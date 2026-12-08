@@ -1286,7 +1286,7 @@ let ticker: { cancel: () => void } | undefined
 const CREW_ROWS = 3
 const CREW_LABEL_MAX = 120
 const CREW_REFRESH_MS = 3000
-const CREW_TICK_MS = 60_000
+const CREW_TICK_MS = 15_000
 const AT_WORK: ReadonlySet<AgentInfo['status']> = new Set(['pending', 'running', 'waiting'])
 
 let crewAt = 0
@@ -1356,7 +1356,7 @@ export const register: Register = on => {
       ticker = $.clock.every(SCENE_MAX_AGE_MS, () => {
         update($, tick, n => n + 1).catch(() => undefined)
       })
-      // While agents work, their minutes move and a finish no hook saw still clears the strip.
+      // While agents work, their minutes move and a finish no hook saw clears the strip within seconds.
       crewTicker?.cancel()
       crewTicker = $.clock.every(CREW_TICK_MS, () => {
         read($, crew)
@@ -1428,9 +1428,8 @@ export const register: Register = on => {
     try {
       if (e.agentId === undefined) {
         await finishTurn($, e)
-      } else {
-        await refreshCrew($, true)
       }
+      await refreshCrew($, true)
     } catch (error) {
       reportOnce($, error)
     }
