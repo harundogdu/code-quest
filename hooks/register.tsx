@@ -616,8 +616,11 @@ const cardOf = (v: View, sky: SkyEvent | null) => {
 
 // ---------------------------------------------------------------- drawings
 
-const GALLERY_COLUMNS = 8
+// Nine medals of 64 a row stay under the 600 px an editor's panel holds.
+const GALLERY_COLUMNS = 9
 const GALLERY_NEXT = 3
+const CELL_W = 64
+const CELL_H = 72
 
 // The badge wall: every earned medal, then the locked ones closest to done with their progress
 // ring, then how many more wait. Locked medals stay dark so the earned ones carry the wall.
@@ -629,7 +632,7 @@ const gallerySvg = (v: View) => {
   const count = earned.length + closest.length + (rest > 0 ? 1 : 0)
   const columns = Math.min(GALLERY_COLUMNS, Math.max(count, 1))
   const rows = Math.max(1, Math.ceil(count / GALLERY_COLUMNS))
-  const spot = (i: number) => [(i % GALLERY_COLUMNS) * 64 + 32, Math.floor(i / GALLERY_COLUMNS) * 66 + 24] as const
+  const spot = (i: number) => [(i % GALLERY_COLUMNS) * CELL_W + CELL_W / 2, Math.floor(i / GALLERY_COLUMNS) * CELL_H + 24] as const
   const text = (x: number, y: number, size: number, weight: number, fill: string, body: string) =>
     `<text x="${x}" y="${y}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}">${body}</text>`
   const medals = earned
@@ -645,7 +648,7 @@ const gallerySvg = (v: View) => {
         `<clipPath id="c${i}"><circle cx="${x}" cy="${y}" r="16"/></clipPath>` +
         text(x, y + 4.5, badge.glyph.length > 1 ? 11 : 14, 800, '#5A2F06', badge.glyph) +
         '</g>' +
-        text(x, y + 34, 8.5, 600, '#E9A23B', badge.name)
+        text(x, y + 36, 9, 600, '#E9A23B', badge.name)
       )
     })
     .join('')
@@ -664,7 +667,7 @@ const gallerySvg = (v: View) => {
         ring +
         `<circle cx="${x}" cy="${y}" r="15" fill="#24222C" stroke="#4A4553" stroke-width="1.2"/>` +
         text(x, y + 4.5, badge.glyph.length > 1 ? 11 : 14, 800, '#8B8794', badge.glyph) +
-        text(x, y + 34, 8.5, 600, '#8B8794', badge.name)
+        text(x, y + 36, 9, 600, '#8B8794', badge.name)
       )
     })
     .join('')
@@ -673,10 +676,10 @@ const gallerySvg = (v: View) => {
     rest > 0
       ? `<circle cx="${mx}" cy="${my}" r="15" fill="none" stroke="#4A4553" stroke-width="1.2" stroke-dasharray="3 3"/>` +
         text(mx, my + 4.5, 12, 800, '#8B8794', `+${rest}`) +
-        text(mx, my + 34, 8.5, 600, '#8B8794', 'more')
+        text(mx, my + 36, 9, 600, '#8B8794', 'more')
       : ''
   const source =
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${columns * 64} ${rows * 66}" width="${columns * 64}" height="${rows * 66}">` +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${columns * CELL_W} ${rows * CELL_H}" width="${columns * CELL_W}" height="${rows * CELL_H}">` +
     '<style>' +
     '.m{transform-box:fill-box;transform-origin:center;animation:in .5s cubic-bezier(.3,1.6,.5,1) both}' +
     '@keyframes in{from{opacity:0;transform:scale(.4)}}' +
@@ -690,7 +693,7 @@ const gallerySvg = (v: View) => {
     more +
     '</svg>'
 
-  return { source, columns, rows }
+  return { source, width: columns * CELL_W, height: rows * CELL_H }
 }
 
 // ---------------------------------------------------------------- engine glue
@@ -1209,6 +1212,7 @@ let ticker: { cancel: () => void } | undefined
 // ---------------------------------------------------------------- the band
 
 const MEDALS = ['🥇', '🥈', '🥉']
+const INSTALL_LINE = '/plugin install code-quest --marketplace harundogdu/code-quest'
 const RANK_ROWS = 5
 
 export const register: Register = on => {
@@ -1403,7 +1407,7 @@ export const register: Register = on => {
               {quest.isClaimed ? (
                 <Text color="success">✓ claimed</Text>
               ) : quest.done >= quest.target ? (
-                <Button key={`claim-${quest.id}`} variant="primary" label={`Claim +${quest.reward}`} onPress={guarded($, () => doClaim($))} />
+                <Text color="#E7B76B">ready</Text>
               ) : (
                 <Text dimColor>{`+${quest.reward} XP`}</Text>
               )}
@@ -1415,6 +1419,15 @@ export const register: Register = on => {
                 {restLineOf(v)}
               </Text>
             </Box>
+            {/* One claim takes every finished quest, so one button. */}
+            {ready.length > 0 && (
+              <Button
+                key="claim"
+                variant="primary"
+                label={`Claim +${ready.reduce((sum, quest) => sum + quest.reward, 0)}`}
+                onPress={guarded($, () => doClaim($))}
+              />
+            )}
             <Button key="copy-card" label="Copy today’s card" onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
           </Box>
         </Box>
@@ -1424,7 +1437,7 @@ export const register: Register = on => {
       const wall = gallerySvg(v)
       panel = (
         <Box flexDirection="column">
-          {art(wall.source, `${owned} of ${BADGES.length} badges earned`, wall.columns * 56, wall.rows * 58)}
+          {art(wall.source, `${owned} of ${BADGES.length} badges earned`, wall.width, wall.height)}
           {!hasArt &&
             BADGES.map(badge => (
               <Text key={badge.id} dimColor={!v.badges.includes(badge.id)}>
@@ -1486,10 +1499,13 @@ export const register: Register = on => {
                     </Box>
                     <Text dimColor>{`Lv ${row.level}`}</Text>
                     <Text tabular>{`${row.xp} XP`}</Text>
-                    {isRoomy && <Text dimColor>{`🔥${row.streak}`}</Text>}
+                    {(isRoomy || hasArt) && <Text dimColor>{`🔥${row.streak}`}</Text>}
                   </Box>
                 )
               })
+            )}
+            {shown !== null && shown.error === '' && shown.rows.every(row => row.name === joined.name) && (
+              <Text dimColor>{`Only you so far. Friends join with ${INSTALL_LINE}`}</Text>
             )}
             {shown !== null && shown.me !== null && !shown.rows.slice(0, RANK_ROWS).some(row => row.name === joined.name) && (
               <Text color="claude">{`You: #${shown.me.rank} · ${shown.me.xp} XP`}</Text>
@@ -1500,24 +1516,27 @@ export const register: Register = on => {
       const upcoming = DECOR.flatMap(entry => entry.options.filter(option => option.level > v.level))
         .sort((a, b) => a.level - b.level)
         .slice(0, 3)
+      // Each picker sits under its own label, four to a row, so every cell lines up.
+      const cells = DECOR.map(entry => (
+        <Box key={`cell-${entry.slot}`} flexDirection="column" width="25%" paddingRight={1}>
+          <Text dimColor>{entry.label}</Text>
+          <Select
+            key={`decor-${entry.slot}`}
+            options={entry.options.map(option => ({
+              value: option.id,
+              label: option.level <= v.level ? option.name : `${option.name} · Lv ${option.level}`,
+            }))}
+            value={room[entry.slot]}
+            onSelect={value => {
+              void guarded($, () => pickDecor($, entry.slot, value, v.level))()
+            }}
+          />
+        </Box>
+      ))
       panel = (
         <Box flexDirection="column">
-          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
-            {DECOR.map(entry => (
-              <Select
-                key={`decor-${entry.slot}`}
-                label={entry.label}
-                options={entry.options.map(option => ({
-                  value: option.id,
-                  label: option.level <= v.level ? option.name : `${option.name} · Lv ${option.level}`,
-                }))}
-                value={room[entry.slot]}
-                onSelect={value => {
-                  void guarded($, () => pickDecor($, entry.slot, value, v.level))()
-                }}
-              />
-            ))}
-          </Box>
+          <Box flexDirection="row">{cells.slice(0, 4)}</Box>
+          <Box flexDirection="row">{cells.slice(4)}</Box>
           {upcoming.length > 0 && (
             <Text dimColor>{`Next unlocks: ${upcoming.map(option => `${option.name} at Lv ${option.level}`).join(' · ')}`}</Text>
           )}
@@ -1548,13 +1567,22 @@ export const register: Register = on => {
       <Box flexDirection="column" flexGrow={1} minWidth={30}>
         <Box flexDirection="row" alignItems="center" gap={1}>
           <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
-          {isRoomy && <Text dimColor>{`${v.title} · ${stage.name}`}</Text>}
-          {isRoomy && hasArt && skyLine !== '' && (
-            <Text color="#8FB4D8" wrap="truncate-end">
-              {skyLine}
-            </Text>
+          {/* Beside the room the column is narrow: today's sight wins over the title, and both cut short. */}
+          {isRoomy || hasArt ? (
+            <Box flexGrow={1} flexShrink={1}>
+              {hasArt && skyLine !== '' ? (
+                <Text color="#8FB4D8" wrap="truncate-end">
+                  {skyLine}
+                </Text>
+              ) : (
+                <Text dimColor wrap="truncate-end">
+                  {`${v.title} · ${stage.name}`}
+                </Text>
+              )}
+            </Box>
+          ) : (
+            <Box flexGrow={1} />
           )}
-          <Box flexGrow={1} />
           {pace !== '' && <Text dimColor>{pace}</Text>}
         </Box>
         <Progress

@@ -291,9 +291,11 @@ test('finished quests are claimed once from the band, and the daily chest opens 
   await band.unmount()
 
   const open = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  // One claim takes every finished quest, so the panel has one button for it.
   const claims = (await open.findAll({ type: 'Button' })).filter(button => /^Claim/.test(button.text ?? ''))
-  expect(claims.length).toBe(3)
-  await open.press({ key: claims[0]?.key ?? '' })
+  expect(claims.length).toBe(1)
+  expect(await open.findAll({ type: 'Text', text: 'ready' })).toHaveLength(3)
+  await open.press({ key: 'claim' })
   await open.unmount()
 
   const after = await $.command.run(typed(''))

@@ -34,7 +34,8 @@ Built and tested on Claude Code 2.1.336. It draws in the terminal, in VS Code an
 claude plugin update code-quest
 ```
 
-Then run `/reload-plugins` in an open session, or start a new one.
+Then run `/reload-plugins` in every open session, or start new ones. A session left on the old version can undo
+what the new one saved.
 
 ## What you get
 
