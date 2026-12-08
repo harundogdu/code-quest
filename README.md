@@ -142,7 +142,7 @@ Nothing leaves your machine until you run `/quest join <nickname>`. After that, 
 - how many badges you have.
 
 It never sends code, prompts, file names, repository names or anything about your machine. That is the only host
-the code calls, and the manifest declares it. `/quest leave` deletes your row from the server.
+the code calls, written once in `hooks/register.tsx` (`BOARD_URL`). `/quest leave` deletes your row from the server.
 
 ## Developing
 
