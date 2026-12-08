@@ -503,6 +503,7 @@ export type Nook = {
   decor: Decor
   finds: readonly Find[]
   helpers: number
+  visitor: VisitorId | null
 }
 
 const WALLS: Record<string, string> = {
@@ -703,43 +704,91 @@ const SHOWERS: ReadonlyArray<readonly [number, number, number, string]> = [
 ]
 
 export type SkyEventId = 'meteors' | 'fullmoon' | 'comet' | 'aurora' | 'rainbow' | 'balloon'
-// `label` is for the card and the summary; `short` fits beside the level in the band.
-export type SkyEvent = { id: SkyEventId; label: string; short: string; isNight: boolean }
+// `label` is for the card and the summary; `short` fits beside the level in the band; `stamp` and
+// `name` are its page in the sky book, one per shower.
+export type SkyEvent = { id: SkyEventId; label: string; short: string; isNight: boolean; stamp: string; name: string }
 
 const RARE: readonly SkyEvent[] = [
-  { id: 'comet', label: 'A comet tonight', short: 'Comet tonight', isNight: true },
-  { id: 'aurora', label: 'Northern lights tonight', short: 'Northern lights', isNight: true },
-  { id: 'rainbow', label: 'A rainbow today', short: 'Rainbow', isNight: false },
-  { id: 'balloon', label: 'A balloon drifting by today', short: 'Balloon', isNight: false },
+  { id: 'comet', label: 'A comet tonight', short: 'Comet tonight', isNight: true, stamp: 'comet', name: 'Comet' },
+  { id: 'aurora', label: 'Northern lights tonight', short: 'Northern lights', isNight: true, stamp: 'aurora', name: 'Northern lights' },
+  { id: 'rainbow', label: 'A rainbow today', short: 'Rainbow', isNight: false, stamp: 'rainbow', name: 'Rainbow' },
+  { id: 'balloon', label: 'A balloon drifting by today', short: 'Balloon', isNight: false, stamp: 'balloon', name: 'Balloon' },
 ]
 // About one day in three brings one of the rare sights.
 const RARE_EVERY = 3
+
+// One number for a local date and a purpose: FNV-1a with a final mix, so neighbouring dates land
+// far apart and everyone gets the same number on the same date.
+const daySeed = (salt: string, d: Date) => {
+  let seed = 2166136261
+  for (const ch of `${salt} ${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`) {
+    seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619)
+  }
+  seed = Math.imul(seed ^ (seed >>> 16), 2246822507)
+  seed = Math.imul(seed ^ (seed >>> 13), 3266489909)
+
+  return (seed ^ (seed >>> 16)) >>> 0
+}
 
 export const skyEventOf = (ms: number): SkyEvent | null => {
   const d = new Date(ms)
   const shower = SHOWERS.find(([month, from, to]) => d.getMonth() === month && d.getDate() >= from && d.getDate() <= to)
   if (shower !== undefined) {
-    return { id: 'meteors', label: `${shower[3]} meteor shower tonight`, short: `${shower[3]} tonight`, isNight: true }
+    const name = shower[3]
+
+    return { id: 'meteors', label: `${name} meteor shower tonight`, short: `${name} tonight`, isNight: true, stamp: name.toLowerCase(), name }
   }
   const dawn = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   const dusk = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime()
   if (moonPhase(dawn) < 0.5 && moonPhase(dusk) >= 0.5) {
-    return { id: 'fullmoon', label: 'Full moon tonight', short: 'Full moon', isNight: true }
+    return { id: 'fullmoon', label: 'Full moon tonight', short: 'Full moon', isNight: true, stamp: 'fullmoon', name: 'Full moon' }
   }
-  // FNV-1a with a final mix: neighbouring dates land far apart.
-  let seed = 2166136261
-  for (const ch of `sky ${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`) {
-    seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619)
-  }
-  seed = Math.imul(seed ^ (seed >>> 16), 2246822507)
-  seed = Math.imul(seed ^ (seed >>> 13), 3266489909)
-  seed = (seed ^ (seed >>> 16)) >>> 0
+  const seed = daySeed('sky', d)
   if (seed % RARE_EVERY !== 0) {
     return null
   }
 
   return RARE[Math.floor(seed / RARE_EVERY) % RARE.length] ?? null
 }
+
+// What the band names today: a daytime sight is gone by evening, a night one is worth a look later
+// so it stays all day. The sky book stamps exactly what the band named.
+export const skyShownAt = (ms: number) => {
+  const sky = skyEventOf(ms)
+
+  return sky !== null && (sky.isNight || new Date(ms).getHours() < 19) ? sky : null
+}
+
+// About two days a week someone stops on the window sill all day, the same one for everyone.
+export type VisitorId = 'robin' | 'snail' | 'hedgehog' | 'butterfly'
+export const VISITORS: ReadonlyArray<{ id: VisitorId; name: string }> = [
+  { id: 'robin', name: 'Robin' },
+  { id: 'snail', name: 'Snail' },
+  { id: 'hedgehog', name: 'Hedgehog' },
+  { id: 'butterfly', name: 'Butterfly' },
+]
+const VISIT_DAYS_A_WEEK = 2
+
+export const visitorOf = (ms: number) => {
+  const seed = daySeed('visitor', new Date(ms))
+
+  return seed % 7 < VISIT_DAYS_A_WEEK ? (VISITORS[Math.floor(seed / 7) % VISITORS.length] ?? null) : null
+}
+
+// The sky book: every shower, the full moon, the rare sights and the sill's visitors.
+export const SIGHTINGS: ReadonlyArray<{ id: string; name: string }> = [
+  ...SHOWERS.map(([, , , name]) => ({ id: name.toLowerCase(), name })),
+  { id: 'fullmoon', name: 'Full moon' },
+  ...RARE.map(event => ({ id: event.stamp, name: event.name })),
+  ...VISITORS,
+]
+
+export const toSightings = (raw: unknown): string[] =>
+  Array.isArray(raw) ? raw.filter((id, i): id is string => SIGHTINGS.some(item => item.id === id) && raw.indexOf(id) === i) : []
+
+// What a turn at this moment would stamp.
+export const sightingsAt = (ms: number) =>
+  [skyShownAt(ms)?.stamp, visitorOf(ms)?.id].filter((id): id is string => id !== undefined)
 
 // The moon as it is tonight: the lit part over a faint whole disc, waxing on the right.
 const moonArt = (phase: number) => {
@@ -919,6 +968,49 @@ const helpersArt = (count: number, lock: Lock) =>
       )
     })
     .join('')
+
+// The day's visitor sits on the right of the sill, between the third flower and the pet, its
+// feet on the sill's top at y 70.
+const visitorArt = (id: VisitorId | null) => {
+  switch (id) {
+    case 'robin':
+      return (
+        '<g class="visitor">' +
+        '<path d="M286.6 66.4l-3.2 1.6 3.2.6z" fill="#5E4636"/>' +
+        '<ellipse cx="290.6" cy="66.2" rx="4.4" ry="3.3" fill="#7A5A44"/><ellipse cx="292.5" cy="66.8" rx="2.4" ry="2.2" fill="#E2703A"/>' +
+        '<circle cx="294" cy="62.8" r="2.4" fill="#7A5A44"/><circle cx="294.7" cy="62.4" r=".5" fill="#1B1A22"/>' +
+        '<path d="M296.2 62.7l1.8.5-1.8.5z" fill="#E8B04A"/>' +
+        '<path d="M289.6 69.3v.8M291.6 69.3v.8" stroke="#5E4636" stroke-width=".6"/></g>'
+      )
+    case 'snail':
+      return (
+        '<g class="creep">' +
+        '<path d="M284.6 70q0-2.2 2.4-2.2h8.4q1.8 0 2.4-1.8l.7 1.3q-.6 2.7-3 2.7z" fill="#C8C59A"/>' +
+        '<path d="M296.8 66.4l.6-2.6M297.8 66.8l1.6-2" stroke="#C8C59A" stroke-width=".6" stroke-linecap="round"/>' +
+        '<circle cx="290.2" cy="65.6" r="3.8" fill="#C98B4E" stroke="#8A5A2E" stroke-width=".7"/>' +
+        '<path d="M290.2 65.6m-1.7 0a1.7 1.7 0 1 0 1.7-1.7a2.8 2.8 0 0 1 2.6 2.4" fill="none" stroke="#8A5A2E" stroke-width=".6"/></g>'
+      )
+    case 'hedgehog':
+      return (
+        '<g class="visitor">' +
+        '<path d="M284.2 70q0-6.6 7-6.9 5.4.2 6.4 4.6l-1.2 2.3z" fill="#6B5444"/>' +
+        '<path d="M286.4 66.4l-1.4-1.4M289 64.6l-.8-1.8M292 64.2l.2-1.9M294.8 65.2l1-1.6" stroke="#4A3A2E" stroke-width=".8" stroke-linecap="round"/>' +
+        '<path d="M295.2 67q2.8.3 3.4 2.6l-2.8.4z" fill="#D9B89A"/>' +
+        '<circle cx="298.6" cy="69.4" r=".6" fill="#1B1A22"/><circle cx="296.3" cy="67.8" r=".45" fill="#1B1A22"/></g>'
+      )
+    case 'butterfly':
+      return (
+        '<g class="hover">' +
+        '<g class="flutter fl"><path d="M292 63q-5.2-5-6.4-1 0 2.6 6.4 1.6z" fill="#F4A6C8"/><path d="M292 63.6q-3.8 3.6-1.4 4.4 1.4 0 1.4-4z" fill="#F7C6DC"/></g>' +
+        '<g class="flutter fr"><path d="M292 63q5.2-5 6.4-1 0 2.6-6.4 1.6z" fill="#9FD3F4"/><path d="M292 63.6q3.8 3.6 1.4 4.4-1.4 0-1.4-4z" fill="#C6E5F7"/></g>' +
+        '<rect x="291.6" y="60.8" width=".8" height="5.4" rx=".4" fill="#3A3048"/>' +
+        '<path d="M291.8 61l-1-1.6M292.2 61l1-1.6" stroke="#3A3048" stroke-width=".4" stroke-linecap="round"/></g>' +
+        '<ellipse cx="292" cy="70.2" rx="3" ry=".6" fill="#000" opacity=".2"/>'
+      )
+    default:
+      return ''
+  }
+}
 
 const petArt = (pet: string) => {
   if (pet === 'fish') {
@@ -1195,6 +1287,11 @@ export const nookSvg = (n: Nook) => {
     `.purr{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('breathe', 4.6)}}` +
     `.code{animation:${loop('scroll', 4, 'linear')}}.idlecode{opacity:.35}` +
     `.tap{transform-box:fill-box;animation:${loop('tap', 0.34)}}.tap2{animation:${loop('tap', 0.34, 'ease-in-out', 0.17)}}` +
+    `.visitor{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('bob', 2.6)}}` +
+    `.creep{animation:${loop('creep', 14)}}.hover{animation:${loop('float', 2.2)}}` +
+    `.flutter{transform-box:fill-box;animation:${loop('flutter', 0.4)}}.fl{transform-origin:100% 50%}.fr{transform-origin:0 50%}` +
+    '@keyframes creep{0%,100%{transform:translateX(0)}50%{transform:translateX(-3px)}}' +
+    '@keyframes flutter{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.35)}}' +
     `.helper{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('bob', 1.6)}}.led2{animation:${loop('dots', 1.4)}}` +
     `.dot{animation:${loop('dots', 1.4)}}.dot2{animation-delay:${lock(1.4, 0.47)}}.dot3{animation-delay:${lock(1.4, 0.94)}}` +
     segs
@@ -1308,6 +1405,7 @@ export const nookSvg = (n: Nook) => {
     skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter, n.now) +
     flowersArt(n.quests, lock) +
     petArt(n.decor.pet) +
+    visitorArt(n.visitor) +
     lanterns +
     clockArt() +
     crest +

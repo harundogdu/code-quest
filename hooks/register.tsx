@@ -9,6 +9,7 @@ import {
   MAX_HELPERS,
   MOTION_OFF,
   RARITY_COLOR,
+  SIGHTINGS,
   celebrationSvg,
   chestSvg,
   findOf,
@@ -17,11 +18,15 @@ import {
   nookSvg,
   readRoomCode,
   roomCodeOf,
+  sightingsAt,
   skyEventOf,
+  skyShownAt,
   stageOf,
   streakTier,
   toDecor,
   toFinds,
+  toSightings,
+  visitorOf,
 } from './art'
 import type { Nook, Rarity, SkyEvent, Slot, Visit } from './art'
 import type { Board, BoardRow, Counts, Crew, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
@@ -186,6 +191,7 @@ const chestWin = atom({ plugin: 'code-quest', key: 'chestWin' } as const, 0)
 const chestFind = atom({ plugin: 'code-quest', key: 'chestFind' } as const, '')
 const isChestFresh = atom({ plugin: 'code-quest', key: 'isChestFresh' } as const, false)
 const finds = atom({ plugin: 'code-quest', key: 'finds' } as const, [] as string[])
+const sightings = atom({ plugin: 'code-quest', key: 'sightings' } as const, [] as string[])
 const seat = atom({ plugin: 'code-quest', key: 'seat' } as const, null as Seat | null)
 const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Board | null)
 const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
@@ -583,7 +589,7 @@ const lockedByProgress = (v: View) => {
   return open
 }
 
-const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null, found: readonly string[]) => {
+const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null, found: readonly string[], book: string) => {
   const c = v.counts
   const owned = new Set(v.badges)
 
@@ -609,6 +615,8 @@ const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null, found: re
     ...BADGES.map(badge => (owned.has(badge.id) ? `- 🏆 ${badge.name}` : `- 🔒 ${badge.name}: ${badge.hint}`)),
     '',
     `**Keepsakes ${found.length}/${FINDS.length}**${found.length > 0 ? `: ${found.map(id => findOf(id)?.name ?? id).join(', ')}` : ', from the daily chest'}`,
+    '',
+    book,
     '',
     joined === null
       ? 'Leaderboard: not joined. `/quest join <nickname>` shares only your nickname, level, XP, streak and badge count.'
@@ -1232,7 +1240,13 @@ const pressCopyCard = async ($: EngineInterface, surface: RenderSurface) => {
 const summaryNow = async ($: EngineInterface) => {
   const now = await $.clock.now()
 
-  return summaryOf(viewOf(await read($, game), now), await read($, seat), skyEventOf(now), toFinds(await read($, finds)))
+  return summaryOf(
+    viewOf(await read($, game), now),
+    await read($, seat),
+    skyEventOf(now),
+    toFinds(await read($, finds)),
+    bookLineOf(toSightings(await read($, sightings)), now, true),
+  )
 }
 
 const showTab = async ($: EngineInterface, next: Tab) => {
@@ -1271,6 +1285,64 @@ const pickDecor = async ($: EngineInterface, slot: Slot, id: string, level: numb
   await update($, decor, () => chosen)
   await update($, note, () => '')
   await $.store.set(DECOR_KEY, chosen)
+}
+
+// ---------------------------------------------------------------- the sky book
+
+const SIGHTINGS_KEY = 'sightings'
+
+const loadSightings = async ($: EngineInterface) => {
+  const stored = toSightings(await $.store.get(SIGHTINGS_KEY))
+  await update($, sightings, () => stored)
+}
+
+// A main-loop turn on a day the band names a sight, or a visitor sits on the sill, stamps it once.
+// Its own store key, so a session on an older version cannot drop it with the profile.
+const stampSightings = async ($: EngineInterface) => {
+  const seen = sightingsAt(await $.clock.now())
+  for (let attempt = 0; attempt < 5 && seen.length > 0; attempt += 1) {
+    const held = await $.store.get(SIGHTINGS_KEY, { isVersioned: true })
+    const owned = toSightings(held.value)
+    const fresh = seen.filter(id => !owned.includes(id))
+    if (fresh.length === 0) {
+      await update($, sightings, () => owned)
+
+      return
+    }
+    const written = await $.store.set(SIGHTINGS_KEY, [...owned, ...fresh], { ifVersion: held.version })
+    if (written.isSet) {
+      await update($, sightings, () => [...owned, ...fresh])
+      if (!(await read($, isHidden))) {
+        const names = fresh.map(id => SIGHTINGS.find(item => item.id === id)?.name ?? id).join(' and ')
+        $.ui.toast(`In your sky book: ${names} (${owned.length + fresh.length}/${SIGHTINGS.length})`)
+      }
+
+      return
+    }
+  }
+}
+
+// Tomorrow's sight and visitor, the same for everyone, as a reason to look in.
+const forecastOf = (now: number) => {
+  const d = new Date(now)
+  const noon = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1, 12).getTime()
+  const guest = visitorOf(noon)
+
+  return [skyEventOf(noon)?.name, guest === null ? undefined : `a ${guest.name.toLowerCase()} on the sill`]
+    .filter((part): part is string => part !== undefined)
+    .join(' and ')
+}
+
+const bookLineOf = (stamped: readonly string[], now: number, isBold = false) => {
+  const latest = SIGHTINGS.find(item => item.id === stamped[stamped.length - 1])?.name
+  const tomorrow = forecastOf(now)
+  const head = `Sky book ${stamped.length}/${SIGHTINGS.length}`
+
+  return (
+    (isBold ? `**${head}**` : head) +
+    (latest === undefined ? ': work on a day with a sight to stamp it' : `, latest ${latest}`) +
+    (tomorrow === '' ? '' : ` · Tomorrow: ${tomorrow}`)
+  )
 }
 
 // ---------------------------------------------------------------- visiting
@@ -1408,6 +1480,7 @@ export const register: Register = on => {
       await loadSeat($)
       await loadDecor($)
       await loadFinds($)
+      await loadSightings($)
       const startedAt = await $.clock.now()
       await update($, game, g => ({ ...g, live: { ...g.live, activeAt: startedAt } }))
       ticker?.cancel()
@@ -1442,6 +1515,7 @@ export const register: Register = on => {
         await refreshProfile($)
         await loadDecor($)
         await loadFinds($)
+        await loadSightings($)
         await refreshCrew($, true)
       } catch (error) {
         reportOnce($, error)
@@ -1489,6 +1563,7 @@ export const register: Register = on => {
     try {
       if (e.agentId === undefined) {
         await finishTurn($, e)
+        await stampSightings($)
       }
       await refreshCrew($, true)
     } catch (error) {
@@ -1583,9 +1658,8 @@ export const register: Register = on => {
       return <Svg source={source} alt={alt} width={width} height={height} />
     }
     const ready = claimable(v)
-    const sky = skyEventOf(now)
-    // A daytime sight is gone by evening; a night one is worth a look later, so it stays all day.
-    const skyLine = sky !== null && (sky.isNight || new Date(now).getHours() < 19) ? sky.short : ''
+    const guestOnSill = visitorOf(now)
+    const skyLine = skyShownAt(now)?.short ?? (guestOnSill === null ? '' : `${guestOnSill.name} on the sill`)
     const doneCount = v.quests.filter(quest => quest.isClaimed).length
     const owned = BADGES.filter(badge => v.badges.includes(badge.id)).length
     const stage = stageOf(v.level)
@@ -1613,6 +1687,7 @@ export const register: Register = on => {
       decor: guest.decor,
       finds: guest.finds,
       helpers: 0,
+      visitor: guestOnSill?.id ?? null,
     }) : sceneOf({
       level: v.level,
       now,
@@ -1628,6 +1703,7 @@ export const register: Register = on => {
       decor: room,
       finds: foundNow,
       helpers: Math.min(MAX_HELPERS, team.rows.length),
+      visitor: guestOnSill?.id ?? null,
     })
 
     // The band has little height in an editor, so every panel is a handful of one-line rows.
@@ -1691,6 +1767,9 @@ export const register: Register = on => {
             {foundNow.length === FINDS.length
               ? `Keepsakes ${foundNow.length}/${FINDS.length}: the collection is complete.`
               : `Keepsakes ${foundNow.length}/${FINDS.length}: the daily chest may hold one you do not have yet.`}
+          </Text>
+          <Text dimColor wrap="truncate-end">
+            {bookLineOf(toSightings(await read($, sightings)), now)}
           </Text>
         </Box>
       )

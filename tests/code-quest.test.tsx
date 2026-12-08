@@ -1,7 +1,21 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, On } from 'claude-code'
 
-import { DEFAULT_DECOR, FINDS, chestSvg, keepsakesOf, moonPhase, nookSvg, readRoomCode, roomCodeOf, skyEventOf } from '../hooks/art'
+import {
+  DEFAULT_DECOR,
+  FINDS,
+  SIGHTINGS,
+  chestSvg,
+  keepsakesOf,
+  moonPhase,
+  nookSvg,
+  readRoomCode,
+  roomCodeOf,
+  sightingsAt,
+  skyEventOf,
+  skyShownAt,
+  visitorOf,
+} from '../hooks/art'
 
 const BAND = {
   plugin: 'code-quest',
@@ -450,6 +464,7 @@ const roomAt = (when: Date, level = 31) =>
     decor: { ...DEFAULT_DECOR, computer: 'dual', lamp: 'paper', pet: 'cat', plant: 'monstera' },
     finds: FINDS.map(find => find.id),
     helpers: 0,
+    visitor: null,
   })
 
 test('snow falls from December to Twelfth Night and not in summer', () => {
@@ -885,5 +900,62 @@ test('visiting a friend shows their room for this session only, and the next pro
   expect(await band.find({ type: 'Text', text: /does not look like a room code/ })).toBeDefined()
   expect((await $.command.run(typed('visit cq9abcdefghijkl'))).text).toContain('newer Code Quest')
   expect((await $.command.run(typed('room code'))).text).toContain(mine ?? 'missing')
+  await band.unmount()
+})
+
+test('a visitor sits on the sill about two days a week, the same for everyone, and never a cat', () => {
+  const days = Array.from({ length: 365 }, (_, i) => new Date(2027, 0, 1 + i, 12).getTime())
+  const visits = days.map(visitorOf).filter(visitor => visitor !== null)
+  expect(visits.length).toBeGreaterThan(80)
+  expect(visits.length).toBeLessThan(130)
+  expect(new Set(visits.map(visitor => visitor?.id)).size).toBe(4)
+  expect(visits.some(visitor => visitor?.id === ('cat' as string))).toBe(false)
+  expect(visitorOf(days[40] ?? 0)).toEqual(visitorOf((days[40] ?? 0) + 3 * 3600_000))
+  expect(SIGHTINGS.length).toBe(15)
+  // The band and the book share one rule: a daytime sight is gone after seven in the evening.
+  const rainbowDay = days.find(day => skyEventOf(day)?.id === 'rainbow') ?? 0
+  expect(skyShownAt(rainbowDay)?.id).toBe('rainbow')
+  expect(skyShownAt(rainbowDay + 8 * 3600_000)).toBeNull()
+  expect(skyShownAt(new Date(2026, 11, 13, 22, 0).getTime())?.stamp).toBe('geminids')
+})
+
+test('a turn on a day with a sight stamps the sky book once, and the badges panel tells tomorrow', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, [], [], toasts)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-12', streak: 2, bestStreak: 2 } })
+  const clock = mock.clock(on, { now: new Date(2026, 11, 12, 10, 0).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: /^Sky book 0\/15.* · Tomorrow: Geminids/ })).toBeDefined()
+
+  await clock.set(new Date(2026, 11, 13, 10, 0).getTime())
+  const due = sightingsAt(new Date(2026, 11, 13, 10, 0).getTime())
+  expect(due).toContain('geminids')
+  await $.turn.start({ text: 'shower day', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  await $.turn.start({ text: 'again', turnId: 't2' })
+  await $.turn.complete(answered('t2'))
+  expect(toasts.filter(text => text.startsWith('In your sky book: '))).toHaveLength(1)
+  expect(toasts.find(text => text.startsWith('In your sky book: '))).toContain(`Geminids`)
+  expect(await band.find({ type: 'Text', text: new RegExp(`^Sky book ${due.length}/15, latest `) })).toBeDefined()
+  expect((await $.command.run(typed('badges'))).text).toContain(`**Sky book ${due.length}/15**`)
+  await band.unmount()
+})
+
+test('the band names the visitor on a quiet day and draws it on the sill', async ($, on) => {
+  const quiet = Array.from({ length: 60 }, (_, i) => new Date(2027, 1, 1 + i, 11).getTime()).find(
+    day => visitorOf(day) !== null && skyShownAt(day) === null,
+  )
+  expect(quiet).toBeDefined()
+  engine(on)
+  mock.store(on, { profile: { xp: 300, day: '2027-02-01', streak: 1, bestStreak: 1 } })
+  mock.clock(on, { now: quiet ?? 0 })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: `${visitorOf(quiet ?? 0)?.name ?? ''} on the sill` })).toBeDefined()
+  expect(String((await band.find({ type: 'Svg' }))?.props.source)).toMatch(/class="(visitor|creep|hover)"/)
   await band.unmount()
 })

@@ -53,6 +53,9 @@ what the new one saved.
     rest) fall on their nights.
   - About one day in three brings a rare sight: a comet, the northern lights, a rainbow or a hot-air balloon.
   - The band names the day's sight next to your level.
+  - About two days a week a visitor sits on the window sill all day: a robin, a snail, a hedgehog or a butterfly.
+  - The sky book in the badges panel stamps each meteor shower, full moon, rare sight and visitor you work through,
+    fifteen in all, and tells you what tomorrow brings.
 
   ![Four rooms with a comet, the northern lights, a rainbow and the Geminids](docs/sky.png)
 - **The companion.**
