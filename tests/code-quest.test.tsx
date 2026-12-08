@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { DEFAULT_DECOR, keepsakesOf, moonPhase, nookSvg, skyEventOf } from '../hooks/art'
+import { DEFAULT_DECOR, FINDS, chestSvg, keepsakesOf, moonPhase, nookSvg, skyEventOf } from '../hooks/art'
 
 const BAND = {
   plugin: 'code-quest',
@@ -447,6 +447,7 @@ const roomAt = (when: Date, level = 31) =>
     badges: 15,
     quests: 3,
     decor: { ...DEFAULT_DECOR, computer: 'dual', lamp: 'paper', pet: 'cat', plant: 'monstera' },
+    finds: FINDS.map(find => find.id),
   })
 
 test('snow falls from December to Twelfth Night and not in summer', () => {
@@ -682,4 +683,46 @@ test('the claim that finishes all three says it banked a rest day', async ($, on
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   expect((await $.command.run(typed('claim'))).text).toContain('a rest day banked')
   expect((await $.command.run(typed(''))).text).toContain('Rest days: 1 of 2')
+})
+
+test('the first chest always holds a find; it is kept apart from the profile and shown everywhere', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, [], [], toasts)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 2, bestStreak: 2 } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const opened = await $.command.run(typed('chest'))
+  const found = FINDS.find(find => (opened.text ?? '').includes(find.name))
+  expect(found).toBeDefined()
+  expect(opened.text).toMatch(/^The chest held \+\d+ XP and a .+ \((common|rare|legendary)\)\.$/)
+  expect(toasts.some(text => text.startsWith('Found in the chest: '))).toBe(true)
+
+  const chest = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await chest.find({ type: 'Text', text: /It is on your shelf now/ })).toBeDefined()
+  await chest.unmount()
+
+  const summary = await $.command.run(typed('badges'))
+  expect(summary.text).toContain(`**Keepsakes 1/10**: ${found?.name ?? ''}`)
+  const wall = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await wall.find({ type: 'Text', text: /^Keepsakes 1\/10/ })).toBeDefined()
+  await wall.unmount()
+  expect((await $.command.run(typed('chest'))).text).toBe('The chest is empty until tomorrow.')
+})
+
+test('a full collection gets no more finds, and the shelf mixes finds with badge keepsakes', async ($, on) => {
+  engine(on)
+  const all = FINDS.map(find => find.id)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-07', streak: 2, bestStreak: 2 }, finds: all })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect((await $.command.run(typed('chest'))).text).toMatch(/^The chest held \+\d+ XP\.$/)
+  expect((await $.command.run(typed(''))).text).toContain('**Keepsakes 10/10**')
+
+  // Six badge keepsakes and ten finds: the three newest finds and three keepsakes.
+  const room = roomAt(new Date(2026, 6, 15, 21, 0))
+  expect(room.split('scale(.67)').length - 1).toBe(3)
+  expect(chestSvg(20, 'egg')).toContain('class="found"')
+  expect(chestSvg(20)).not.toContain('class="found"')
 })

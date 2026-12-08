@@ -1,8 +1,26 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, RenderElement, RenderSurface, TurnCompleteInput } from 'claude-code'
 
-import { DECOR, DEFAULT_DECOR, GOLD, MOTION_OFF, celebrationSvg, chestSvg, keepsakesOf, nookSvg, skyEventOf, stageOf, streakTier, toDecor } from './art'
-import type { Nook, SkyEvent, Slot } from './art'
+import {
+  DECOR,
+  DEFAULT_DECOR,
+  FINDS,
+  GOLD,
+  RARITY_COLOR,
+  MOTION_OFF,
+  celebrationSvg,
+  chestSvg,
+  findOf,
+  findsSvg,
+  keepsakesOf,
+  nookSvg,
+  skyEventOf,
+  stageOf,
+  streakTier,
+  toDecor,
+  toFinds,
+} from './art'
+import type { Nook, Rarity, SkyEvent, Slot } from './art'
 import type { Board, BoardRow, Counts, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
 
 // ---------------------------------------------------------------- rules
@@ -162,6 +180,8 @@ const word = atom({ plugin: 'code-quest', key: 'word' } as const, '')
 const isHidden = atom({ plugin: 'code-quest', key: 'isHidden' } as const, false)
 const tab = atom({ plugin: 'code-quest', key: 'tab' } as const, 'none' as Tab)
 const chestWin = atom({ plugin: 'code-quest', key: 'chestWin' } as const, 0)
+const chestFind = atom({ plugin: 'code-quest', key: 'chestFind' } as const, '')
+const finds = atom({ plugin: 'code-quest', key: 'finds' } as const, [] as string[])
 const seat = atom({ plugin: 'code-quest', key: 'seat' } as const, null as Seat | null)
 const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Board | null)
 const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
@@ -557,7 +577,7 @@ const lockedByProgress = (v: View) => {
 
 const nextBadge = (v: View) => lockedByProgress(v)[0]
 
-const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null) => {
+const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null, found: readonly string[]) => {
   const c = v.counts
   const owned = new Set(v.badges)
 
@@ -582,6 +602,8 @@ const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null) => {
     '',
     ...BADGES.map(badge => (owned.has(badge.id) ? `- 🏆 ${badge.name}` : `- 🔒 ${badge.name}: ${badge.hint}`)),
     '',
+    `**Keepsakes ${found.length}/${FINDS.length}**${found.length > 0 ? `: ${found.map(id => findOf(id)?.name ?? id).join(', ')}` : ', from the daily chest'}`,
+    '',
     joined === null
       ? 'Leaderboard: not joined. `/quest join <nickname>` shares only your nickname, level, XP, streak and badge count.'
       : `Leaderboard: playing as **${joined.name}**. \`/quest leave\` removes you.`,
@@ -594,7 +616,7 @@ const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 // Today as a few plain lines to paste into a chat: counts and the room only, never a path, a
 // repository or the nickname.
-const cardOf = (v: View, sky: SkyEvent | null) => {
+const cardOf = (v: View, sky: SkyEvent | null, found: number) => {
   const owned = BADGES.filter(badge => v.badges.includes(badge.id)).length
   const today = [
     `+${v.todayXp} XP`,
@@ -608,7 +630,9 @@ const cardOf = (v: View, sky: SkyEvent | null) => {
 
   return [
     `Code Quest · Lv ${v.level} ${v.title} · ${stageOf(v.level).name} companion`,
-    [v.streak > 0 ? `${v.streak}-day streak` : '', `${owned}/${BADGES.length} badges`].filter(part => part !== '').join(' · '),
+    [v.streak > 0 ? `${v.streak}-day streak` : '', `${owned}/${BADGES.length} badges`, found > 0 ? `${found}/${FINDS.length} keepsakes` : '']
+      .filter(part => part !== '')
+      .join(' · '),
     `Today: ${today.filter(part => part !== '').join(' · ')}`,
     ...(sky === null ? [] : [`Sky: ${sky.label}`]),
   ].join('\n')
@@ -1112,16 +1136,61 @@ const doClaim = async ($: EngineInterface) => {
   return won
 }
 
+// Finds live under their own key, apart from the profile, so a session on older code that
+// rewrites the profile cannot drop them.
+const FINDS_KEY = 'finds'
+// The first chest always holds a find; after that about two in five do.
+const FIND_CHANCE = 0.4
+const RARITY_WEIGHT: Record<Rarity, number> = { common: 6, rare: 3, legendary: 1 }
+
+const loadFinds = async ($: EngineInterface) => {
+  const stored = toFinds(await $.store.get(FINDS_KEY))
+  await update($, finds, () => stored)
+}
+
+// Runs only for the session whose profile write opened today's chest: a find it does not hold
+// yet, or none. Nothing expires and nothing comes twice.
+const dropFind = async ($: EngineInterface) => {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const held = await $.store.get(FINDS_KEY, { isVersioned: true })
+    const owned = toFinds(held.value)
+    const left = FINDS.filter(find => !owned.includes(find.id))
+    if (left.length === 0 || (owned.length > 0 && Math.random() >= FIND_CHANCE)) {
+      return null
+    }
+    let roll = Math.random() * left.reduce((sum, find) => sum + RARITY_WEIGHT[find.rarity], 0)
+    const picked = left.find(find => (roll -= RARITY_WEIGHT[find.rarity]) < 0) ?? left[left.length - 1]
+    if (picked === undefined) {
+      return null
+    }
+    const written = await $.store.set(FINDS_KEY, [...owned, picked.id], { ifVersion: held.version })
+    if (written.isSet) {
+      await update($, finds, () => [...owned, picked.id])
+
+      return picked
+    }
+  }
+
+  return null
+}
+
+const findLine = (find: { name: string; rarity: Rarity }) => `${find.name} (${find.rarity})`
+
 const doChest = async ($: EngineInterface) => {
   const won = await openChest($)
+  const found = won === null ? null : await dropFind($)
   if (won !== null) {
     await update($, chestWin, () => won.chest)
+    await update($, chestFind, () => found?.id ?? '')
     await update($, tab, () => 'chest' as Tab)
   }
   await update($, note, () => (won === null ? 'The chest is empty until tomorrow.' : ''))
+  if (found !== null && !(await read($, isHidden))) {
+    $.ui.toast(`Found in the chest: ${findLine(found)}`)
+  }
   await celebrateReward($, won, 'chest')
 
-  return won
+  return won === null ? null : { ...won, found }
 }
 
 // One line under the quests: what the rest days did today, or what they are for.
@@ -1139,7 +1208,7 @@ const restLineOf = (v: View) => {
 
 const copyCard = async ($: EngineInterface, surface?: RenderSurface) => {
   const now = await $.clock.now()
-  const text = cardOf(viewOf(await read($, game), now), skyEventOf(now))
+  const text = cardOf(viewOf(await read($, game), now), skyEventOf(now), toFinds(await read($, finds)).length)
   const copied = await $.ui.copy({ text, surface })
 
   return { text, isCopied: copied.isCopied }
@@ -1153,7 +1222,7 @@ const pressCopyCard = async ($: EngineInterface, surface: RenderSurface) => {
 const summaryNow = async ($: EngineInterface) => {
   const now = await $.clock.now()
 
-  return summaryOf(viewOf(await read($, game), now), await read($, seat), skyEventOf(now))
+  return summaryOf(viewOf(await read($, game), now), await read($, seat), skyEventOf(now), toFinds(await read($, finds)))
 }
 
 const showTab = async ($: EngineInterface, next: Tab) => {
@@ -1227,6 +1296,7 @@ export const register: Register = on => {
       await refreshProfile($)
       await loadSeat($)
       await loadDecor($)
+      await loadFinds($)
       const startedAt = await $.clock.now()
       await update($, game, g => ({ ...g, live: { ...g.live, activeAt: startedAt } }))
       ticker?.cancel()
@@ -1249,6 +1319,7 @@ export const register: Register = on => {
         await update($, game, g => ({ ...g, live: { ...g.live, turn: EMPTY_TURN, mood: 'idle' as Mood, activeAt: now } }))
         await refreshProfile($)
         await loadDecor($)
+        await loadFinds($)
       } catch (error) {
         reportOnce($, error)
       }
@@ -1317,7 +1388,11 @@ export const register: Register = on => {
       case 'chest': {
         const won = await doChest($)
 
-        return say(won === null ? 'The chest is empty until tomorrow.' : `The chest held +${won.chest} XP.`)
+        if (won === null) {
+          return say('The chest is empty until tomorrow.')
+        }
+
+        return say(won.found === null ? `The chest held +${won.chest} XP.` : `The chest held +${won.chest} XP and a ${findLine(won.found)}.`)
       }
       case 'card':
         // Printed either way, so a surface without a clipboard still has the text to select.
@@ -1371,6 +1446,7 @@ export const register: Register = on => {
     const owned = BADGES.filter(badge => v.badges.includes(badge.id)).length
     const stage = stageOf(v.level)
     const room = await read($, decor)
+    const foundNow = toFinds(await read($, finds))
     await read($, tick)
     const live = (await read($, game)).live
     const scene = sceneOf({
@@ -1386,6 +1462,7 @@ export const register: Register = on => {
       badges: owned,
       quests: doneCount,
       decor: room,
+      finds: foundNow,
     })
 
     // The band has little height in an editor, so every panel is a handful of one-line rows.
@@ -1435,6 +1512,7 @@ export const register: Register = on => {
     } else if (open === 'badges') {
       const upcoming = nextBadge(v)
       const wall = gallerySvg(v)
+      const shelfBook = findsSvg(foundNow)
       panel = (
         <Box flexDirection="column">
           {art(wall.source, `${owned} of ${BADGES.length} badges earned`, wall.width, wall.height)}
@@ -1444,6 +1522,12 @@ export const register: Register = on => {
                 {v.badges.includes(badge.id) ? `★ ${badge.name}` : `· ${badge.name}: ${badge.hint}`}
               </Text>
             ))}
+          {hasArt && art(shelfBook.source, `${foundNow.length} of ${FINDS.length} keepsakes found`, shelfBook.width, shelfBook.height)}
+          <Text dimColor>
+            {foundNow.length === FINDS.length
+              ? `Keepsakes ${foundNow.length}/${FINDS.length}: the collection is complete.`
+              : `Keepsakes ${foundNow.length}/${FINDS.length}: the daily chest may hold one you do not have yet.`}
+          </Text>
           {upcoming !== undefined && (
             <Text dimColor>
               {`Next: ${upcoming.badge.name}, ${upcoming.badge.hint.toLowerCase()}` +
@@ -1544,11 +1628,13 @@ export const register: Register = on => {
       )
     } else if (open === 'chest') {
       const won = await read($, chestWin)
+      const found = findOf(await read($, chestFind))
       panel = (
         <Box flexDirection="row" alignItems="center" gap={2}>
-          {art(chestSvg(won), `The chest held ${won} XP`, 112, 84)}
+          {art(chestSvg(won, found?.id), found === undefined ? `The chest held ${won} XP` : `The chest held ${won} XP and a ${found.name}`, 112, 84)}
           <Box flexDirection="column">
             <Text bold color="#E7B76B">{`Daily chest: +${won} XP`}</Text>
+            {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`and a ${findLine(found)}. It is on your shelf now.`}</Text>}
             <Text dimColor>A new chest waits on the sill tomorrow.</Text>
           </Box>
         </Box>

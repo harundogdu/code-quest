@@ -70,6 +70,8 @@ declare module 'claude-code' {
       isHidden: boolean
       tab: Tab
       chestWin: number
+      chestFind: string
+      finds: string[]
       seat: Seat | null
       board: Board | null
       note: string

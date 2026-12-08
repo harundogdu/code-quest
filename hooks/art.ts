@@ -104,7 +104,7 @@ export const celebrationSvg = (label: string) => {
 }
 
 // The chest bursts open once: the lid swings back, coins fly, the prize pops in.
-export const chestSvg = (xp: number) => {
+export const chestSvg = (xp: number, find?: Find) => {
   const coins = [
     [-34, -46, 0],
     [-14, -58, 0.08],
@@ -134,6 +134,7 @@ export const chestSvg = (xp: number) => {
     '@keyframes fly{0%{opacity:0;transform:translate(0,0)}15%{opacity:1}80%{opacity:1;transform:translate(var(--dx),var(--dy))}' +
     '100%{opacity:0;transform:translate(var(--dx),calc(var(--dy) + 10px))}}' +
     '.prize{transform-origin:80px 40px;animation:pop .6s 1s cubic-bezier(.3,1.7,.5,1) both}' +
+    '.found{transform-origin:80px 40px;animation:pop .7s 1.3s cubic-bezier(.3,1.7,.5,1) both}' +
     '@keyframes pop{from{opacity:0;transform:scale(.2)}}' +
     MOTION_OFF +
     '</style>' +
@@ -149,8 +150,14 @@ export const chestSvg = (xp: number) => {
     '<g class="lid"><path d="M46 72q34-26 68 0z" fill="#B97333" stroke="#5B3212" stroke-width="2"/>' +
     '<rect x="46" y="66" width="68" height="8" rx="3" fill="#C98B3E" stroke="#5B3212" stroke-width="2"/></g>' +
     '</g>' +
-    '<g class="prize"><rect x="46" y="22" width="68" height="28" rx="14" fill="#2B2118" opacity=".85"/>' +
-    `<text x="80" y="42" text-anchor="middle" font-family="system-ui,sans-serif" font-size="17" font-weight="800" fill="#FFD447">+${xp} XP</text></g>` +
+    (find === undefined
+      ? '<g class="prize"><rect x="46" y="22" width="68" height="28" rx="14" fill="#2B2118" opacity=".85"/>' +
+        `<text x="80" y="42" text-anchor="middle" font-family="system-ui,sans-serif" font-size="17" font-weight="800" fill="#FFD447">+${xp} XP</text></g>`
+      : // A find rises out of the chest in its rarity's glow, the XP on a smaller tag above it.
+        '<g class="prize"><rect x="54" y="2" width="52" height="20" rx="10" fill="#2B2118" opacity=".85"/>' +
+        `<text x="80" y="16.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12.5" font-weight="800" fill="#FFD447">+${xp} XP</text></g>` +
+        `<g class="found"><circle cx="80" cy="40" r="19" fill="${RARITY_COLOR[findOf(find)?.rarity ?? 'common']}" opacity=".28"/>` +
+        `<g transform="translate(63 22) scale(1.7)">${findArt(find)}</g></g>`) +
     '</svg>'
   )
 }
@@ -187,6 +194,134 @@ const keepsakeArt = (keepsake: Keepsake, x: number) => {
       return `<circle cx="${x + 5}" cy="${y - 5}" r="5" fill="#C7CCE8"/><circle cx="${x + 7}" cy="${y - 7}" r="4.2" fill="#16181F"/>`
     case 'trophy':
       return `<path d="M${x + 1} ${y - 12}h8v3a4 4 0 0 1-8 0z" fill="#F2B532"/><rect x="${x + 4}" y="${y - 5}" width="2" height="3" fill="#C98A12"/><rect x="${x + 2}" y="${y - 2}" width="6" height="2" rx=".6" fill="#C98A12"/>`
+  }
+}
+
+// ---------------------------------------------------------------- finds from the daily chest
+// Each is drawn once in a 20 by 20 box standing on its bottom edge, and scaled for the shelf,
+// the chest and the collection; they differ in shape and colour so they still read at shelf size.
+
+export type Find = 'duck' | 'ramen' | 'crane' | 'die' | 'globe' | 'floppy' | 'bottle' | 'rocket' | 'orb' | 'egg'
+export type Rarity = 'common' | 'rare' | 'legendary'
+
+export const FINDS: ReadonlyArray<{ id: Find; name: string; rarity: Rarity }> = [
+  { id: 'duck', name: 'Rubber duck', rarity: 'common' },
+  { id: 'ramen', name: 'Ramen bowl', rarity: 'common' },
+  { id: 'crane', name: 'Paper crane', rarity: 'common' },
+  { id: 'die', name: 'Lucky die', rarity: 'common' },
+  { id: 'globe', name: 'Snow globe', rarity: 'rare' },
+  { id: 'floppy', name: 'Golden floppy', rarity: 'rare' },
+  { id: 'bottle', name: 'Ship in a bottle', rarity: 'rare' },
+  { id: 'rocket', name: 'Tin rocket', rarity: 'rare' },
+  { id: 'orb', name: 'Crystal ball', rarity: 'legendary' },
+  { id: 'egg', name: 'Dragon egg', rarity: 'legendary' },
+]
+
+export const RARITY_COLOR: Record<Rarity, string> = { common: '#B9B4C4', rare: '#6FB7E8', legendary: '#E7B76B' }
+
+export const findOf = (id: string) => FINDS.find(find => find.id === id)
+
+// The store outlives this file: only known finds, each once, in the order found.
+export const toFinds = (raw: unknown): Find[] =>
+  Array.isArray(raw)
+    ? raw.filter((id, i): id is Find => typeof id === 'string' && findOf(id) !== undefined && raw.indexOf(id) === i)
+    : []
+
+export const findArt = (id: Find) => {
+  switch (id) {
+    case 'duck':
+      return (
+        '<ellipse cx="9" cy="15.5" rx="7.5" ry="4.5" fill="#FFD447"/><path d="M4.5 14q3.5-2.4 7 0" fill="none" stroke="#E0A92B" stroke-width="1.2"/>' +
+        '<circle cx="13.5" cy="9" r="3.8" fill="#FFD447"/><path d="M16.8 9.2l3.2.8-3.2 1.2z" fill="#F08A24"/><circle cx="14.6" cy="8.2" r=".8" fill="#2B2118"/>'
+      )
+    case 'ramen':
+      return (
+        '<path d="M13 2.5l4 9M15.4 2l3.6 9.4" stroke="#8A5A2B" stroke-width="1.1" stroke-linecap="round"/>' +
+        '<path d="M1.5 12h17q-.8 8-8.5 8t-8.5-8z" fill="#F3EEE6"/><rect x="2.6" y="14.4" width="14.8" height="1.8" fill="#D9534F"/>' +
+        '<ellipse cx="10" cy="12" rx="8.5" ry="1.9" fill="#E7A55A"/><path d="M5 12q1.5-1.6 3 0t3 0 3 0" fill="none" stroke="#FFE7A0" stroke-width=".9"/>'
+      )
+    case 'crane':
+      return (
+        '<path d="M2 15l8-3.5 8 3.5-8 4.5z" fill="#F4A3B4"/><path d="M10 11.5L6.5 2l6.5 9z" fill="#F9C6D0"/>' +
+        '<path d="M2 15L.6 8.5 4 14z" fill="#E98AA0"/><path d="M18 15l1.4-6.5-3.4 5.5z" fill="#E98AA0"/>'
+      )
+    case 'die':
+      return (
+        '<path d="M10 4l7.5 3.6-7.5 3.6-7.5-3.6z" fill="#FFFFFF"/><path d="M2.5 7.6l7.5 3.6V20l-7.5-3.6z" fill="#E6E1D6"/>' +
+        '<path d="M17.5 7.6L10 11.2V20l7.5-3.6z" fill="#CFC8BA"/><ellipse cx="10" cy="7.6" rx="1.4" ry=".8" fill="#D9534F"/>' +
+        '<circle cx="5" cy="12.6" r=".9" fill="#2B2118"/><circle cx="7.6" cy="15.8" r=".9" fill="#2B2118"/>' +
+        '<circle cx="12.6" cy="13" r=".9" fill="#2B2118"/><circle cx="15" cy="11.8" r=".9" fill="#2B2118"/><circle cx="12.6" cy="16.6" r=".9" fill="#2B2118"/><circle cx="15" cy="15.4" r=".9" fill="#2B2118"/>'
+      )
+    case 'globe':
+      return (
+        '<circle cx="10" cy="10" r="7.6" fill="#A9D8F0" opacity=".5"/><path d="M10 5.5l3.2 6.5H6.8z" fill="#4F9D69"/>' +
+        '<circle cx="6.5" cy="7" r=".7" fill="#FFFFFF"/><circle cx="13" cy="6" r=".6" fill="#FFFFFF"/><circle cx="12.5" cy="9.5" r=".6" fill="#FFFFFF"/>' +
+        '<circle cx="10" cy="10" r="7.6" fill="none" stroke="#DFF3FF" stroke-width="1"/><path d="M4 16h12l1 4H3z" fill="#7A4B3A"/>'
+      )
+    case 'floppy':
+      return (
+        '<rect x="2.5" y="3" width="15" height="17" rx="1.6" fill="#F2B532" stroke="#8A5A08" stroke-width="1"/>' +
+        '<rect x="6" y="3" width="8" height="5.5" fill="#C9CED8"/><rect x="11.2" y="4" width="1.8" height="3.5" fill="#8A93A6"/>' +
+        '<rect x="5" y="11.5" width="10" height="7" rx=".8" fill="#FFF8E0"/>'
+      )
+    case 'bottle':
+      return (
+        '<rect x="1" y="8" width="15" height="11" rx="4.5" fill="#7FC8A9" opacity=".45"/>' +
+        '<path d="M4.5 16h8.5l-1.6 2H6.1z" fill="#7A4B3A"/><path d="M8.8 9.5V16H5z" fill="#FFFFFF"/><path d="M9.6 10.5V16h3.2z" fill="#F3EEE6"/>' +
+        '<rect x="1" y="8" width="15" height="11" rx="4.5" fill="none" stroke="#BDEBD8" stroke-width="1"/>' +
+        '<rect x="16" y="11.3" width="2.4" height="4.4" fill="#7FC8A9" opacity=".6"/><rect x="18" y="11.6" width="2" height="3.8" rx=".5" fill="#A0602B"/>'
+      )
+    case 'rocket':
+      return (
+        '<path d="M10 1q4.2 4 4.2 10.5V16H5.8v-4.5Q5.8 5 10 1z" fill="#E6E1D6"/><path d="M7.4 4.6Q8.7 2.3 10 1q1.3 1.3 2.6 3.6z" fill="#E5655A"/>' +
+        '<circle cx="10" cy="8.4" r="2" fill="#6FB7E8" stroke="#4E6A7A" stroke-width=".9"/>' +
+        '<path d="M5.8 11.5L2.5 17h3.3zM14.2 11.5l3.3 5.5h-3.3z" fill="#E5655A"/><path d="M7.5 16h5L10 20z" fill="#FFCF70"/>'
+      )
+    case 'orb':
+      return (
+        '<circle cx="10" cy="9" r="9" fill="#B48CE0" opacity=".2"/><circle cx="10" cy="9" r="6.8" fill="#8E6FD0"/>' +
+        '<circle cx="7.8" cy="6.8" r="2.2" fill="#E8DDFB" opacity=".75"/><path d="M5 20l2.2-4.6h5.6L15 20z" fill="#B9874B"/>'
+      )
+    case 'egg':
+      return (
+        '<ellipse cx="10" cy="12" rx="9.5" ry="8.5" fill="#7FE0C8" opacity=".18"/>' +
+        '<path d="M10 1.5c4.2 0 6.8 7.2 6.8 11.4a6.8 6.8 0 0 1-13.6 0C3.2 8.7 5.8 1.5 10 1.5z" fill="#3FB39B"/>' +
+        '<circle cx="7.6" cy="9" r="1.3" fill="#23786A"/><circle cx="12.6" cy="12.8" r="1.6" fill="#23786A"/><circle cx="8.4" cy="15.6" r="1" fill="#23786A"/>' +
+        '<path d="M6.6 5.5q1.4-2.6 3.2-2.8" fill="none" stroke="#B8F3E4" stroke-width="1" stroke-linecap="round"/>'
+      )
+  }
+}
+
+// The collection under the badge wall: every find in the catalogue, the ones not found yet as a
+// question mark in their place, so the shelf of the book stays where it is.
+export const findsSvg = (found: readonly string[]) => {
+  const width = FINDS.length * 56
+  const cells = FINDS.map((find, i) => {
+    const cx = i * 56 + 28
+    if (!found.includes(find.id)) {
+      return (
+        `<circle cx="${cx}" cy="18" r="12" fill="none" stroke="#4A4553" stroke-width="1.2" stroke-dasharray="3 3"/>` +
+        `<text x="${cx}" y="22.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="800" fill="#6B6675">?</text>`
+      )
+    }
+
+    // A long name breaks at its middle space, so it stays inside its cell.
+    const words = find.name.split(' ')
+    const half = Math.ceil(words.length / 2)
+    const lines = find.name.length > 11 ? [words.slice(0, half).join(' '), words.slice(half).join(' ')] : [find.name]
+
+    return (
+      `<g transform="translate(${cx - 14} 4) scale(1.4)">${findArt(find.id)}</g>` +
+      `<text text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.5" font-weight="600" fill="${RARITY_COLOR[find.rarity]}">` +
+      lines.map((line, j) => `<tspan x="${cx}" y="${44 + j * 9.5}">${line}</tspan>`).join('') +
+      '</text>'
+    )
+  }).join('')
+
+  return {
+    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 60" width="${width}" height="60">${cells}</svg>`,
+    width,
+    height: 60,
   }
 }
 
@@ -316,6 +451,7 @@ export type Nook = {
   badges: number
   quests: number
   decor: Decor
+  finds: readonly Find[]
 }
 
 const WALLS: Record<string, string> = {
@@ -1007,12 +1143,15 @@ export const nookSvg = (n: Nook) => {
             `<rect class="bulb" style="animation-delay:${lock(4, i * 1.3)}" x="${(x - 2).toFixed(1)}" y="${(y + 0.8).toFixed(1)}" width="4" height="5.5" rx="1.4" fill="${color}"/>`
         : `<circle cx="${x.toFixed(1)}" cy="${(y + 2.5).toFixed(1)}" r="1.4" fill="#3B3550" opacity=".8"/>`
     }).join('')
+  // Six places: the newest finds take up to three, more when there are fewer badge keepsakes, and
+  // the badge keepsakes fill the rest from the left.
+  const findPlaces = Math.min(n.finds.length, Math.max(3, 6 - n.keepsakes.length))
+  const kept = n.keepsakes.slice(0, 6 - findPlaces)
+  const newest = n.finds.slice(n.finds.length - findPlaces).reverse()
   const shelf =
     '<rect x="8" y="36" width="82" height="3.5" rx="1.2" fill="#4A382D"/><path d="M14 39.5v4M84 39.5v4" stroke="#3A2C24" stroke-width="2"/>' +
-    n.keepsakes
-      .slice(0, 6)
-      .map((keepsake, i) => keepsakeArt(keepsake, 11 + i * 13))
-      .join('')
+    kept.map((keepsake, i) => keepsakeArt(keepsake, 11 + i * 13)).join('') +
+    newest.map((find, j) => `<g transform="translate(${11 + (kept.length + j) * 13} 22.6) scale(.67)">${findArt(find)}</g>`).join('')
   const crest =
     n.level >= 30
       ? '<circle cx="270" cy="4" r="4" fill="#F2B532" stroke="#8A5A08" stroke-width="1"/>'
