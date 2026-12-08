@@ -131,7 +131,7 @@ what the new one saved.
 
 Code Quest only draws. It does not change what Claude reads, writes or runs. Today's card goes to your clipboard
 only when you press "Copy today's card" or run `/quest card`, and is not sent anywhere. A room code holds only your
-companion's stage, your decor and the keepsakes on your shelf, and goes only where you paste it.
+companion's stage, your decor and which keepsakes you have, and goes only where you paste it.
 
 Nothing leaves your machine until you run `/quest join <nickname>`. After that, the plugin sends exactly these to
 `code-quest.harundogdu06.workers.dev`, a small Cloudflare Worker run by the author:
@@ -151,7 +151,7 @@ dependency to install.
 
 | Path | What is in it |
 | --- | --- |
-| `hooks/register.tsx` | The hooks: XP rules, quests, rest days, the chest, the agent strip, the leaderboard client and the band |
+| `hooks/register.tsx` | The hooks: XP rules, quests, rest days, the chest, the agent strip, visits, the sky book, the leaderboard client and the band |
 | `hooks/art.ts` | Every drawing as plain SVG text: the room, the sky, the companion, badges, keepsakes and the chest |
 | `types/index.d.ts` | The values the plugin keeps in session state, and their shapes |
 | `tests/code-quest.test.tsx` | Tests that run the hooks against a mock engine |
