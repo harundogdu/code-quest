@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, On } from 'claude-code'
 
-import { DEFAULT_DECOR, FINDS, chestSvg, keepsakesOf, moonPhase, nookSvg, skyEventOf } from '../hooks/art'
+import { DEFAULT_DECOR, FINDS, chestSvg, keepsakesOf, moonPhase, nookSvg, readRoomCode, roomCodeOf, skyEventOf } from '../hooks/art'
 
 const BAND = {
   plugin: 'code-quest',
@@ -832,5 +832,58 @@ test('the chest folds into one line at the next prompt and goes when a new chest
   await $.turn.start({ text: 'later', turnId: 't3' })
   await band.press({ key: 'collection' })
   expect(await band.find({ type: 'Text', text: /^Keepsakes [12]\/10/ })).toBeDefined()
+  await band.unmount()
+})
+
+test('a room code holds the stage, the decor and the shelf, and refuses anything else', () => {
+  const room = { level: 23, decor: { ...DEFAULT_DECOR, computer: 'dual', pet: 'cat', wall: 'plum' }, keepsakes: ['vial', 'moon'] as const, finds: ['duck', 'egg'] as const }
+  const code = roomCodeOf({ ...room, keepsakes: [...room.keepsakes], finds: [...room.finds] })
+  expect(code).toMatch(/^cq1[0-9a-z]{12}$/)
+  // The stage, not the level: 23 reads back as the Drake's first level.
+  expect(readRoomCode(`  ${code.toUpperCase()} `)).toEqual({ level: 21, decor: room.decor, keepsakes: ['vial', 'moon'], finds: ['duck', 'egg'] })
+  expect(readRoomCode('cq2abcdefghijkl')).toBe('newer')
+  expect(readRoomCode('hello')).toBeNull()
+  expect(readRoomCode(`${code}0`)).toBeNull()
+  expect(readRoomCode('cq1zzzzzzzzzzzz')).toBeNull()
+  expect(readRoomCode('cq1<img src=x>')).toBeNull()
+  expect(readRoomCode('cq1' + '0'.repeat(5000))).toBeNull()
+})
+
+test('visiting a friend shows their room for this session only, and the next prompt brings you home', async ($, on) => {
+  engine(on)
+  // A surface with no clipboard: the code is still printed.
+  on('ui.copy', () => ({ value: { isCopied: false, reason: 'no-clipboard' as const } }))
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 2, bestStreak: 2, badges: ['night-owl'] }, decor: { ...DEFAULT_DECOR, pet: 'fish' } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const mine = /Your room code: (cq1[0-9a-z]{12})/.exec((await $.command.run(typed('room code'))).text ?? '')?.[1]
+  expect(mine).toBeDefined()
+  await $.command.run(typed('room'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Select', key: 'decor-pet' })).toBeDefined()
+
+  const friend = roomCodeOf({ level: 25, decor: { ...DEFAULT_DECOR, computer: 'holo', pet: 'cat' }, keepsakes: ['moon'], finds: ['egg'] })
+  expect((await $.command.run(typed(`visit ${friend}`))).text).toContain("Visiting a friend's room: Drake · Holo panel · Cat · 2 keepsakes")
+  expect(await band.find({ type: 'Text', text: /^Visiting a friend's room/ })).toBeDefined()
+  expect(await band.find({ type: 'Select', key: 'decor-pet' })).toBeUndefined()
+  const away = await band.find({ type: 'Svg' })
+  expect(String(away?.props.alt)).toContain("A friend's room")
+
+  await band.press({ key: 'back-home' })
+  expect(await band.find({ type: 'Text', text: /^Visiting/ })).toBeUndefined()
+  expect(String((await band.find({ type: 'Svg' }))?.props.alt)).toContain('The Lantern Nook')
+
+  // Pasted into the room panel, then the next prompt.
+  await band.input({ key: 'visit-code', text: friend })
+  expect(await band.find({ type: 'Text', text: /^Visiting/ })).toBeDefined()
+  await $.turn.start({ text: 'back to work', turnId: 't1' })
+  expect(await band.find({ type: 'Text', text: /^Visiting/ })).toBeUndefined()
+
+  // A bad code says so, and nothing of the visitor's own room changed.
+  await band.input({ key: 'visit-code', text: 'not a code' })
+  expect(await band.find({ type: 'Text', text: /does not look like a room code/ })).toBeDefined()
+  expect((await $.command.run(typed('visit cq9abcdefghijkl'))).text).toContain('newer Code Quest')
+  expect((await $.command.run(typed('room code'))).text).toContain(mine ?? 'missing')
   await band.unmount()
 })

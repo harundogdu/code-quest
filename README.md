@@ -62,6 +62,9 @@ what the new one saved.
 - **Decorating.**
   - `/quest room` gives you a picker for the wall, desk, computer, light, drink, plant and pet.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
+- **Visiting friends.** "Copy room code" in the room panel, or `/quest room code`, gives you a short code like
+  `cq1320300020iep`. A friend pastes it into their room panel, or runs `/quest visit <code>`, and sees your room in
+  their band until they press Back home or send their next prompt. Nothing of theirs is changed or saved.
 - **Daily quests.** Three a day, the same three for everyone. Once any are done, one button in the quests panel
   claims them all.
 - **Rest days.** Claim all three quests in a day to bank a rest day, up to two. When you miss a day, a banked rest
@@ -115,6 +118,8 @@ what the new one saved.
 | `/quest claim` | Claim the XP of finished quests |
 | `/quest chest` | Open today's chest |
 | `/quest card` | Print today's card and copy it to the clipboard |
+| `/quest room code` | Print your room code and copy it to the clipboard |
+| `/quest visit <code>` | Visit a friend's room until your next prompt |
 | `/quest join <nickname>` | Join the leaderboard (run it again to rename) |
 | `/quest leave` | Leave the leaderboard and delete your row |
 | `/quest hide` / `show` | Mute or bring back the band, spinner words and toasts (XP still counts) |
@@ -122,7 +127,8 @@ what the new one saved.
 ## Privacy
 
 Code Quest only draws. It does not change what Claude reads, writes or runs. Today's card goes to your clipboard
-only when you press "Copy today's card" or run `/quest card`, and is not sent anywhere.
+only when you press "Copy today's card" or run `/quest card`, and is not sent anywhere. A room code holds only your
+companion's stage, your decor and the keepsakes on your shelf, and goes only where you paste it.
 
 Nothing leaves your machine until you run `/quest join <nickname>`. After that, the plugin sends exactly these to
 `code-quest.harundogdu06.workers.dev`, a small Cloudflare Worker run by the author:

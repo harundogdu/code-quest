@@ -15,13 +15,15 @@ import {
   findsSvg,
   keepsakesOf,
   nookSvg,
+  readRoomCode,
+  roomCodeOf,
   skyEventOf,
   stageOf,
   streakTier,
   toDecor,
   toFinds,
 } from './art'
-import type { Nook, Rarity, SkyEvent, Slot } from './art'
+import type { Nook, Rarity, SkyEvent, Slot, Visit } from './art'
 import type { Board, BoardRow, Counts, Crew, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
 
 // ---------------------------------------------------------------- rules
@@ -188,6 +190,8 @@ const seat = atom({ plugin: 'code-quest', key: 'seat' } as const, null as Seat |
 const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Board | null)
 const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
 const decor = atom({ plugin: 'code-quest', key: 'decor' } as const, DEFAULT_DECOR as Decor)
+// The room code of a friend's room being visited, for this session only; '' at home.
+const visiting = atom({ plugin: 'code-quest', key: 'visiting' } as const, '')
 // Bumped every few minutes so the band redraws and the room's clock is drawn afresh.
 const tick = atom({ plugin: 'code-quest', key: 'tick' } as const, 0)
 const EMPTY_CREW: Crew = { rows: [], done: 0, stopped: 0 }
@@ -1269,6 +1273,57 @@ const pickDecor = async ($: EngineInterface, slot: Slot, id: string, level: numb
   await $.store.set(DECOR_KEY, chosen)
 }
 
+// ---------------------------------------------------------------- visiting
+
+const roomCodeNow = async ($: EngineInterface) => {
+  const v = viewOf(await read($, game), await $.clock.now())
+
+  return roomCodeOf({ level: v.level, decor: await read($, decor), keepsakes: keepsakesOf(v.badges), finds: toFinds(await read($, finds)) })
+}
+
+// Printed by the command either way, so a surface without a clipboard still shows the code.
+const copyRoomCode = async ($: EngineInterface, surface?: RenderSurface) => {
+  const code = await roomCodeNow($)
+  const { isCopied } = await $.ui.copy({ text: code, surface })
+
+  return { code, isCopied }
+}
+
+const pressCopyRoom = async ($: EngineInterface, surface: RenderSurface) => {
+  const { code, isCopied } = await copyRoomCode($, surface)
+  await update($, note, () => (isCopied ? `Room code copied: ${code}` : `Your room code: ${code}`))
+}
+
+const optionName = (slot: Slot, id: string) => DECOR.find(entry => entry.slot === slot)?.options.find(option => option.id === id)?.name ?? id
+
+// What a visit shows in words, for the band beside the picture and for the terminal without one.
+const roomWords = (guest: Visit) =>
+  [
+    `${stageOf(guest.level).name}`,
+    optionName('computer', guest.decor.computer),
+    optionName('pet', guest.decor.pet),
+    plural(guest.keepsakes.length + guest.finds.length, 'keepsake'),
+  ].join(' · ')
+
+// Only shows: the friend's room stands in for yours in this session, and nothing of yours is saved
+// or changed. The next prompt, or Back home, brings yours back.
+const startVisit = async ($: EngineInterface, text: string) => {
+  const guest = readRoomCode(text)
+  if (guest === 'newer') {
+    return { isVisiting: false, text: 'That room code is from a newer Code Quest. Update to visit it.' }
+  }
+  if (guest === null) {
+    return { isVisiting: false, text: 'That does not look like a room code. It starts with cq1 and has 15 letters and digits.' }
+  }
+  await update($, visiting, () => text.trim().toLowerCase())
+
+  return { isVisiting: true, text: `Visiting a friend's room: ${roomWords(guest)}. Back home returns you, and so does your next prompt.` }
+}
+
+const leaveVisit = async ($: EngineInterface) => {
+  await update($, visiting, () => '')
+}
+
 // The room is drawn afresh only when something in it changed, or every few minutes: a drawing
 // that is handed over unchanged keeps running, and a fresh one starts where the old one was.
 let sceneCache = { key: '', source: '', madeAt: 0 }
@@ -1346,7 +1401,7 @@ export const register: Register = on => {
       await $.command.register({
         name: 'quest',
         description: 'Code Quest: level, quests, badges, daily chest and the leaderboard',
-        argumentHint: '[quests | claim | chest | card | badges | ranks | room | join <nickname> | leave | hide | show]',
+        argumentHint: '[quests | claim | chest | card | badges | ranks | room [code] | visit <code> | join <nickname> | leave | hide | show]',
         immediate: true,
       })
       await refreshProfile($)
@@ -1382,6 +1437,7 @@ export const register: Register = on => {
         await update($, word, () => picked)
         // The chest's big moment lasts until the next prompt, then it folds into one line.
         await update($, isChestFresh, () => false)
+        await leaveVisit($)
         await update($, game, g => ({ ...g, live: { ...g.live, turn: EMPTY_TURN, mood: 'idle' as Mood, activeAt: now } }))
         await refreshProfile($)
         await loadDecor($)
@@ -1478,6 +1534,8 @@ export const register: Register = on => {
       case 'card':
         // Printed either way, so a surface without a clipboard still has the text to select.
         return say((await copyCard($)).text)
+      case 'visit':
+        return say((await startVisit($, rest.join(' '))).text)
       case 'join':
         return say(await join($, rest.join(' ')))
       case 'leave':
@@ -1486,6 +1544,11 @@ export const register: Register = on => {
       case 'badges':
       case 'ranks':
       case 'room': {
+        if (verb.toLowerCase() === 'room' && rest[0]?.toLowerCase() === 'code') {
+          const { code } = await copyRoomCode($)
+
+          return say(`Your room code: ${code}\nA friend visits it with /quest visit ${code}`)
+        }
         const wanted = verb.toLowerCase() as Tab
         await update($, tab, () => wanted)
         if (wanted === 'ranks' && (await read($, seat)) !== null) {
@@ -1529,9 +1592,28 @@ export const register: Register = on => {
     const room = await read($, decor)
     const foundNow = toFinds(await read($, finds))
     const team = await read($, crew)
+    const code = await read($, visiting)
+    const visit = code === '' ? null : readRoomCode(code)
+    const guest = visit === null || visit === 'newer' ? null : visit
     await read($, tick)
     const live = (await read($, game)).live
-    const scene = sceneOf({
+    // A friend's room is shown as it stands at rest, every lantern lit for the visit.
+    const scene = guest !== null ? sceneOf({
+      level: guest.level,
+      now,
+      isWorking: false,
+      mood: 'idle',
+      moodAt: 0,
+      activeAt: now,
+      tier: 0,
+      keepsakes: guest.keepsakes,
+      isChestReady: false,
+      badges: BADGES.length,
+      quests: QUESTS_A_DAY,
+      decor: guest.decor,
+      finds: guest.finds,
+      helpers: 0,
+    }) : sceneOf({
       level: v.level,
       now,
       isWorking: e.props.isWorking,
@@ -1673,9 +1755,6 @@ export const register: Register = on => {
           </Box>
         )
     } else if (open === 'room') {
-      const upcoming = DECOR.flatMap(entry => entry.options.filter(option => option.level > v.level))
-        .sort((a, b) => a.level - b.level)
-        .slice(0, 3)
       // Each picker sits under its own label, four to a row, so every cell lines up.
       const cells = DECOR.map(entry => (
         <Box key={`cell-${entry.slot}`} flexDirection="column" width="25%" paddingRight={1}>
@@ -1697,9 +1776,24 @@ export const register: Register = on => {
         <Box flexDirection="column">
           <Box flexDirection="row">{cells.slice(0, 4)}</Box>
           <Box flexDirection="row">{cells.slice(4)}</Box>
-          {upcoming.length > 0 && (
-            <Text dimColor>{`Next unlocks: ${upcoming.map(option => `${option.name} at Lv ${option.level}`).join(' · ')}`}</Text>
-          )}
+          {/* The pickers already name the level each locked choice needs, so this row is for friends. */}
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Button key="copy-room" label="Copy room code" onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
+            <Box flexGrow={1}>
+              <Input
+                key="visit-code"
+                placeholder="A friend's room code"
+                submitLabel="Visit"
+                onSubmit={value =>
+                  void guarded($, async () => {
+                    const answer = await startVisit($, value)
+                    // On a visit the band says so itself; only a code that failed needs a word.
+                    await update($, note, () => (answer.isVisiting ? '' : answer.text))
+                  })()
+                }
+              />
+            </Box>
+          </Box>
         </Box>
       )
     } else if (open === 'chest' && !v.isChestReady) {
@@ -1720,6 +1814,20 @@ export const register: Register = on => {
             {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`and a ${findLine(found)}. It is on your shelf now.`}</Text>}
             <Text dimColor>A new chest waits on the sill tomorrow.</Text>
           </Box>
+        </Box>
+      )
+    }
+
+    // While visiting, the friend's room replaces the panel: no pickers, one way home.
+    if (guest !== null) {
+      panel = (
+        <Box flexDirection="row" alignItems="center" gap={1}>
+          <Box flexGrow={1} flexShrink={1}>
+            <Text color="#8FB4D8" wrap="truncate-end">
+              {`Visiting a friend's room: ${roomWords(guest)}`}
+            </Text>
+          </Box>
+          <Button key="back-home" variant="primary" label="Back home" onPress={guarded($, () => leaveVisit($))} />
         </Box>
       )
     }
@@ -1830,7 +1938,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
-          {art(scene, `The Lantern Nook: your ${stage.name} companion's room`, 300, 72)}
+          {art(scene, guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${stage.name} companion's room`, 300, 72)}
           {status}
         </Box>
         {crewStrip}

@@ -82,6 +82,7 @@ declare module 'claude-code' {
       board: Board | null
       note: string
       decor: Decor
+      visiting: string
       tick: number
       crew: Crew
       recaps: StateFamily<Recap>

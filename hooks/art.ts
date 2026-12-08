@@ -432,6 +432,56 @@ export const toDecor = (raw: unknown): Decor => {
   return decor
 }
 
+// A room as a short code a friend can paste to visit it: the companion's stage, the decor and the
+// shelf, and nothing else. Lowercase letters and digits only, so chat apps and Markdown leave it
+// alone. `cq`, a version, then one character for the stage, one for each decor slot, and two each
+// for the badge keepsakes and the finds as bit sets.
+export type Visit = { level: number; decor: Decor; keepsakes: Keepsake[]; finds: Find[] }
+
+const ROOM_CODE = 'cq1'
+const ROOM_CODE_BODY = 1 + DECOR.length + 4
+const STAGE_LADDER = [...STAGES].reverse().map(stage => stage.from)
+const KEEPSAKE_IDS = KEEPSAKES.map(([keepsake]) => keepsake)
+const FIND_IDS = FINDS.map(find => find.id)
+const toBits = <T,>(all: readonly T[], have: readonly T[]) => all.reduce((n, item, i) => (have.includes(item) ? n | (1 << i) : n), 0)
+const fromBits = <T,>(all: readonly T[], n: number) => all.filter((_, i) => ((n >> i) & 1) === 1)
+const base36 = (n: number, width: number) => n.toString(36).padStart(width, '0')
+
+export const roomCodeOf = (v: Visit) =>
+  ROOM_CODE +
+  base36(Math.max(0, STAGE_LADDER.findLastIndex(from => v.level >= from)), 1) +
+  DECOR.map(({ slot, options }) => base36(Math.max(0, options.findIndex(option => option.id === v.decor[slot])), 1)).join('') +
+  base36(toBits(KEEPSAKE_IDS, v.keepsakes), 2) +
+  base36(toBits(FIND_IDS, v.finds), 2)
+
+// A pasted code is someone else's text: it only ever becomes ids from the tables above. `newer`
+// is a code from a later version of Code Quest.
+export const readRoomCode = (text: string): Visit | 'newer' | null => {
+  const code = text.trim().toLowerCase()
+  if (code.length > ROOM_CODE.length + ROOM_CODE_BODY || !/^cq[0-9a-z]+$/.test(code)) {
+    return null
+  }
+  if (!code.startsWith(ROOM_CODE)) {
+    return /^cq[2-9]/.test(code) ? 'newer' : null
+  }
+  if (code.length !== ROOM_CODE.length + ROOM_CODE_BODY) {
+    return null
+  }
+  const at = (from: number, width: number) => parseInt(code.slice(ROOM_CODE.length + from, ROOM_CODE.length + from + width), 36)
+  const level = STAGE_LADDER[at(0, 1)]
+  if (level === undefined) {
+    return null
+  }
+  const decor = toDecor(Object.fromEntries(DECOR.map(({ slot, options }, i) => [slot, options[at(1 + i, 1)]?.id])))
+
+  return {
+    level,
+    decor,
+    keepsakes: fromBits(KEEPSAKE_IDS, at(1 + DECOR.length, 2)),
+    finds: fromBits(FIND_IDS, at(3 + DECOR.length, 2)),
+  }
+}
+
 // ---------------------------------------------------------------- the Lantern Nook
 // The companion's room. Every moving thing is locked to the wall clock: each loop's delay is the
 // phase it would have reached had it run since the epoch, and the day's sky runs on a 24-hour
