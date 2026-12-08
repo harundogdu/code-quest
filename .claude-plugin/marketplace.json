@@ -1,5 +1,8 @@
 {
   "name": "code-quest",
   "owner": { "name": "harundogdu" },
+  "metadata": {
+    "description": "Code Quest: a cozy room above your Claude Code prompt with levels, daily quests, badges, a daily chest and an opt-in leaderboard."
+  },
   "plugins": [{ "name": "code-quest", "source": "./" }]
 }
