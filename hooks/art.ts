@@ -1447,3 +1447,62 @@ export const nookSvg = (n: Nook) => {
     '</g></svg>'
   )
 }
+
+// ---------------------------------------------------------------- the podium
+
+export type Podium = { name: string; level: number; xp: number; isMe: boolean }
+
+// Names come from other players: drawn as text, never as markup.
+const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+
+const cut = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1)}…` : text)
+
+// Second, first, third from the left; the first step is tallest. An empty step waits with a dim mark.
+const STEPS = [
+  { place: 2, cx: 52, top: 70, top2: '#D9DEE8', face: '#9AA3B5', ink: '#2E3442' },
+  { place: 1, cx: 120, top: 60, top2: '#FFE08A', face: '#E8A23A', ink: '#3B1D05' },
+  { place: 3, cx: 188, top: 78, top2: '#F0B48A', face: '#B86E3E', ink: '#3A1A08' },
+] as const
+const PODIUM_FOOT = 98
+const PODIUM_SCALE = 0.5
+
+export const podiumSvg = (top: readonly Podium[]) => {
+  const steps = STEPS.map(step => {
+    const who = top[step.place - 1]
+    const block =
+      `<rect x="${step.cx - 32}" y="${step.top}" width="64" height="${PODIUM_FOOT - step.top}" rx="3" fill="${step.face}"/>` +
+      `<rect x="${step.cx - 32}" y="${step.top}" width="64" height="4" rx="2" fill="${step.top2}"/>` +
+      `<text x="${step.cx}" y="${(step.top + PODIUM_FOOT) / 2 + 5}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" ` +
+      `font-weight="800" fill="${step.ink}" opacity=".75">${step.place}</text>`
+    if (who === undefined) {
+      return block + `<circle cx="${step.cx}" cy="${step.top - 12}" r="9" fill="none" stroke="#4A4458" stroke-dasharray="3 3"/>`
+    }
+    const stage = stageOf(who.level)
+    const id = `pb${step.place}`
+    const companion =
+      `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${stage.light}"/>` +
+      `<stop offset="1" stop-color="${stage.body}"/></linearGradient></defs>` +
+      `<ellipse cx="${step.cx}" cy="${step.top}" rx="12" ry="1.6" fill="#000" opacity=".25"/>` +
+      `<g transform="translate(${step.cx - 32 * PODIUM_SCALE} ${step.top - 55.5 * PODIUM_SCALE}) scale(${PODIUM_SCALE})">` +
+      `<g class="b" style="animation-delay:-${step.place * 1.3}s">${bodyOf(stage).replace(/url\(#mb\)/g, `url(#${id})`)}${faceArt('idle')}</g></g>`
+    const label =
+      `<text x="${step.cx}" y="${step.top - 31}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.5" ` +
+      `font-weight="${who.isMe ? 800 : 600}" fill="${who.isMe ? '#E0745A' : '#E8E2D6'}">${escapeXml(cut(who.name, 12))}</text>` +
+      `<text x="${step.cx}" y="${step.top - 41}" text-anchor="middle" font-family="system-ui,sans-serif" ` +
+      `font-size="7.5" font-weight="600" fill="#9A93A8">${who.xp} XP · Lv ${who.level}</text>`
+
+    return block + companion + label
+  }).join('')
+
+  return (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" width="240" height="100">' +
+    '<style>.b{transform-box:fill-box;transform-origin:50% 100%;animation:bob 4.2s ease-in-out infinite}' +
+    '.leaf{transform-box:fill-box;transform-origin:50% 100%}' +
+    '@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}' +
+    MOTION_OFF +
+    '</style>' +
+    `<rect x="14" y="${PODIUM_FOOT}" width="212" height="1.5" rx=".75" fill="#3A3446"/>` +
+    steps +
+    '</svg>'
+  )
+}

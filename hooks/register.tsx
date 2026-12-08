@@ -16,6 +16,7 @@ import {
   findsSvg,
   keepsakesOf,
   nookSvg,
+  podiumSvg,
   WIDE_HEIGHT,
   readRoomCode,
   roomCodeOf,
@@ -1483,6 +1484,10 @@ const refreshCrew = async ($: EngineInterface, isForced = false) => {
 const MEDALS = ['🥇', '🥈', '🥉']
 const INSTALL_LINE = '/plugin install code-quest --marketplace harundogdu/code-quest'
 const RANK_ROWS = 5
+// Beside the podium, the places after the first three: as many as the podium is tall.
+const PODIUM_LIST = 4
+const PODIUM_WIDTH = 240
+const PODIUM_HEIGHT = 100
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -1798,6 +1803,35 @@ export const register: Register = on => {
     } else if (open === 'ranks') {
       const shown = await read($, board)
       const period = shown?.period ?? 'week'
+      const name = joined?.name ?? ''
+      const rankRow = (row: BoardRow) => {
+        const isMe = row.name === name
+
+        return (
+          <Box key={`row-${row.rank}-${row.name}`} flexDirection="row" gap={1}>
+            <Text dimColor={!hasArt || row.rank > 3} tabular>
+              {!hasArt && row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}
+            </Text>
+            <Box flexGrow={1} flexShrink={1}>
+              <Text bold={isMe} color={isMe ? 'claude' : undefined} wrap="truncate-end">
+                {row.name}
+              </Text>
+            </Box>
+            <Text dimColor>{`Lv ${row.level}`}</Text>
+            <Text tabular>{`${row.xp} XP`}</Text>
+            {(isRoomy || hasArt) && <Text dimColor>{`🔥${row.streak}`}</Text>}
+          </Box>
+        )
+      }
+      const listed = hasArt ? 3 + PODIUM_LIST : RANK_ROWS
+      const mine =
+        shown !== null && shown.me !== null && !shown.rows.slice(0, listed).some(row => row.name === name) ? (
+          <Text color="claude">{`You: #${shown.me.rank} · ${shown.me.xp} XP`}</Text>
+        ) : null
+      const alone =
+        shown !== null && shown.error === '' && shown.rows.every(row => row.name === name) ? (
+          <Text dimColor>{`Only you so far. Friends join with ${INSTALL_LINE}`}</Text>
+        ) : null
       panel =
         joined === null ? (
           <Box flexDirection="column">
@@ -1827,56 +1861,53 @@ export const register: Register = on => {
             ) : shown.error !== '' ? (
               <Text color="error">{shown.error}</Text>
             ) : shown.rows.length === 0 ? (
-              <Text dimColor>Nobody has scored this week yet. Be the first.</Text>
+              <Text dimColor>{period === 'week' ? 'Nobody has scored this week yet. Be the first.' : 'Nobody has scored yet. Be the first.'}</Text>
+            ) : hasArt ? (
+              // The first three stand on the podium; the places after them read down beside it.
+              <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+                {art(
+                  podiumSvg(shown.rows.slice(0, 3).map(row => ({ ...row, isMe: row.name === joined.name }))),
+                  `Podium: ${shown.rows.slice(0, 3).map(row => `${row.rank}. ${row.name}, ${row.xp} XP`).join('; ')}`,
+                  PODIUM_WIDTH,
+                  PODIUM_HEIGHT,
+                )}
+                <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={30}>
+                  {shown.rows.slice(3, 3 + PODIUM_LIST).map(row => rankRow(row))}
+                  {mine}
+                  {alone}
+                </Box>
+              </Box>
             ) : (
-              shown.rows.slice(0, RANK_ROWS).map(row => {
-                const isMe = row.name === joined.name
-
-                return (
-                  <Box key={`row-${row.rank}-${row.name}`} flexDirection="row" gap={1}>
-                    <Text tabular>{row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}</Text>
-                    <Box flexGrow={1}>
-                      <Text bold={isMe} color={isMe ? 'claude' : undefined} wrap="truncate-end">
-                        {row.name}
-                      </Text>
-                    </Box>
-                    <Text dimColor>{`Lv ${row.level}`}</Text>
-                    <Text tabular>{`${row.xp} XP`}</Text>
-                    {(isRoomy || hasArt) && <Text dimColor>{`🔥${row.streak}`}</Text>}
-                  </Box>
-                )
-              })
-            )}
-            {shown !== null && shown.error === '' && shown.rows.every(row => row.name === joined.name) && (
-              <Text dimColor>{`Only you so far. Friends join with ${INSTALL_LINE}`}</Text>
-            )}
-            {shown !== null && shown.me !== null && !shown.rows.slice(0, RANK_ROWS).some(row => row.name === joined.name) && (
-              <Text color="claude">{`You: #${shown.me.rank} · ${shown.me.xp} XP`}</Text>
+              <Box flexDirection="column">
+                {shown.rows.slice(0, RANK_ROWS).map(row => rankRow(row))}
+                {mine}
+                {alone}
+              </Box>
             )}
           </Box>
         )
     } else if (open === 'room') {
-      // Each picker sits under its own label, four to a row, so every cell lines up.
-      const cells = DECOR.map(entry => (
-        <Box key={`cell-${entry.slot}`} flexDirection="column" width="25%" paddingRight={1}>
-          <Text dimColor>{entry.label}</Text>
-          <Select
-            key={`decor-${entry.slot}`}
-            options={entry.options.map(option => ({
-              value: option.id,
-              label: option.level <= v.level ? option.name : `${option.name} · Lv ${option.level}`,
-            }))}
-            value={room[entry.slot]}
-            onSelect={value => {
-              void guarded($, () => pickDecor($, entry.slot, value, v.level))()
-            }}
-          />
-        </Box>
+      // Each picker carries its own label, so they flow as one wrapping row: no label rows, no fixed columns
+      // that overflow when a picker is wider than its cell.
+      const pickers = DECOR.map(entry => (
+        <Select
+          key={`decor-${entry.slot}`}
+          label={entry.label}
+          options={entry.options.map(option => ({
+            value: option.id,
+            label: option.level <= v.level ? option.name : `${option.name} · Lv ${option.level}`,
+          }))}
+          value={room[entry.slot]}
+          onSelect={value => {
+            void guarded($, () => pickDecor($, entry.slot, value, v.level))()
+          }}
+        />
       ))
       panel = (
-        <Box flexDirection="column">
-          <Box flexDirection="row">{cells.slice(0, 4)}</Box>
-          <Box flexDirection="row">{cells.slice(4)}</Box>
+        <Box flexDirection="column" gap={hasArt ? 1 : 0}>
+          <Box flexDirection="row" flexWrap="wrap" columnGap={2} rowGap={hasArt ? 1 : 0}>
+            {pickers}
+          </Box>
           {/* The pickers already name the level each locked choice needs, so this row is for friends. */}
           <Box flexDirection="row" alignItems="center" gap={1}>
             <Button key="copy-room" label="Copy room code" onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />

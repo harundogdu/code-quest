@@ -9,6 +9,7 @@ import {
   keepsakesOf,
   moonPhase,
   nookSvg,
+  podiumSvg,
   readRoomCode,
   roomCodeOf,
   sightingsAt,
@@ -377,7 +378,10 @@ test('nothing reaches the network before /quest join; after it only the shared n
 
   await $.command.run(typed('ranks'))
   const ranks = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await ranks.find({ type: 'Text', text: /^Ayşe$/ })).toBeDefined()
+  // The first three stand on the podium, their names drawn in it and read out in its words.
+  const podium = await ranks.find({ type: 'Svg' })
+  expect(String(podium?.props.source)).toContain('>Ayşe</text>')
+  expect(String(podium?.props.alt)).toContain('Ayşe')
   expect(await ranks.find({ type: 'Text', text: /you: Harun/ })).toBeDefined()
   await ranks.unmount()
 
@@ -992,4 +996,11 @@ test('the band opens the way it was left: the summary or the picture, and the te
   expect(await terminal.find({ type: 'Text', text: /^Lv 3$/ })).toBeDefined()
   expect(await terminal.find({ type: 'Button', key: 'view-toggle' })).toBeUndefined()
   await terminal.unmount()
+})
+
+test('the podium draws each name as text, and an empty step when fewer than three play', () => {
+  const svg = podiumSvg([{ name: '<b>Tom & Jerry</b>', level: 3, xp: 120, isMe: false }])
+  expect(svg).toContain('&lt;b&gt;Tom &amp; Je…')
+  expect(svg).not.toContain('<b>')
+  expect(svg.match(/stroke-dasharray="3 3"/g)?.length).toBe(2)
 })
