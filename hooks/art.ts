@@ -334,6 +334,23 @@ const DESKS: Record<string, readonly [string, string, string]> = {
   cherry: ['#4A2622', '#5E322B', '#381C19'],
 }
 
+// Where each light stands on the desk (centre, half-width of its shadow) and the colour it throws.
+const LAMP_FOOT: Record<string, readonly [number, number]> = { brass: [34, 11], candle: [44, 9], lava: [44, 8] }
+const LAMP_LIGHT: Record<string, string> = { lava: '#FF7A59', neon: '#FF5FA2' }
+const SCREEN_FOOT: Record<string, number> = { laptop: 26, monitor: 12, crt: 23, dual: 27, holo: 10 }
+
+// The companion's anchor in the room: the centre of its body, where its feet meet the cushion,
+// and its size. Its cushion, keyboard, paws and thinking dots are placed from the same anchor.
+const CX = 124
+const BASE = 71
+const SCALE = 1
+
+const mix = (from: string, to: string, t: number) =>
+  '#' +
+  [1, 3, 5]
+    .map(i => Math.round(parseInt(from.slice(i, i + 2), 16) * (1 - t) + parseInt(to.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0'))
+    .join('')
+
 const SLEEP_AFTER_MS = 10 * 60 * 1000
 
 const KEYFRAMES =
@@ -379,7 +396,8 @@ const KEYFRAMES =
   '@keyframes night{0%,20%{opacity:1}28%,72%{opacity:0}82%,100%{opacity:1}}' +
   '@keyframes lit{0%,20%{opacity:1}30%,70%{opacity:.35}80%,100%{opacity:1}}' +
   '@keyframes clouds{0%,18%{opacity:.1}28%,72%{opacity:.7}82%,100%{opacity:.1}}' +
-  '@keyframes beam{0%,30%{opacity:0}40%,62%{opacity:1}72%,100%{opacity:0}}'
+  '@keyframes bulb{0%,100%{opacity:.8}50%{opacity:1}}' +
+  '@keyframes snow{from{transform:translate(0,-8px)}to{transform:translate(4px,66px)}}'
 
 type FaceName = 'idle' | 'sleep' | 'cheer' | 'sad' | 'work'
 
@@ -450,7 +468,7 @@ const timelineOf = (n: Nook): Seg[] => {
 
 type Lock = (period: number, shift?: number) => string
 
-const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock) => {
+const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, isWinter: boolean) => {
   const layer = (id: string, top: string, bottom: string, cls: string) =>
     `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>` +
     `<rect class="${cls}" x="214" y="10" width="112" height="60" fill="url(#${id})"/>`
@@ -475,6 +493,18 @@ const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock) 
         .join('') +
       '</g>'
     : ''
+  const snow = isWinter
+    ? [[224, 47], [242, 41], [261, 45], [283, 47], [303, 50], [326, 51]]
+        .map(([x, y]) => `<path d="M${(x ?? 0) - 3.5} ${(y ?? 0) + 3}L${x} ${y}l3.5 3q-1.7 1-3.5 0-1.8 1-3.5 0z" fill="#E8EEF7"/>`)
+        .join('') +
+      [0.9, 0.6, 1.1, 0.7, 0.9, 0.6, 1, 0.7, 0.9, 0.6, 1.1, 0.7]
+        .map((r, i) => {
+          const seconds = 9 + ((i * 7) % 6)
+
+          return `<circle cx="${220 + i * 9}" cy="8" r="${r}" fill="#FFFFFF" opacity=".75" style="animation:snow ${seconds}s linear ${lock(seconds, i * 1.7)} infinite"/>`
+        })
+        .join('')
+    : ''
 
   return (
     '<clipPath id="pane"><rect x="214" y="10" width="112" height="60" rx="4"/></clipPath>' +
@@ -482,7 +512,7 @@ const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock) 
     '<g clip-path="url(#pane)">' +
     layer('sn', '#0F1526', '#24304D', '') +
     layer('sa', '#3B3A5A', '#D99577', 'dawn') +
-    layer('sd', '#4F6C8C', '#9DB6CB', 'daysky') +
+    layer('sd', '#46617F', '#8DA5BA', 'daysky') +
     layer('su', '#3A2D4F', '#D0845E', 'dusk') +
     `<g class="night">${stars}<path class="shoot" d="M312 14l10-6" stroke="#FFF6D8" stroke-width="1.2" stroke-linecap="round"/></g>` +
     // Sun and moon on one wheel turning once a day, pivot under the hills; each counter-turns to stay upright.
@@ -493,16 +523,18 @@ const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock) 
     '<g class="clouds"><g class="cloud"><ellipse cx="236" cy="24" rx="12" ry="4" fill="#DDE6EE" opacity=".6"/><ellipse cx="244" cy="21" rx="7" ry="4" fill="#DDE6EE" opacity=".6"/></g>' +
     '<g class="cloud cloud2"><ellipse cx="226" cy="36" rx="9" ry="3" fill="#DDE6EE" opacity=".45"/></g></g>' +
     '<g class="daysky"><g class="bird"><g class="wings"><path d="M200 34l4 2 4-2M206 30l3 1.5 3-1.5" fill="none" stroke="#2B3140" stroke-width="1.1" stroke-linecap="round"/></g></g></g>' +
-    '<path d="M214 70V56l10-9 8 6 10-12 10 11 9-7 12 10 10-8 11 9 9-6 11 9 12-8V70z" fill="#1F2A3D"/>' +
+    '<path d="M214 70V56l10-9 8 6 10-12 10 11 9-7 12 10 10-8 11 9 9-6 11 9 12-8V70z" fill="#232B45"/>' +
     '<path d="M226 70l5-14 5 14zM300 70l6-16 6 16zM316 70l4-10 4 10z" fill="#0E131F" opacity=".7"/>' +
+    snow +
     `<g class="night">${flies}</g>` +
     rain +
     '</g>' +
     '<path d="M270 10v60M214 40h112" stroke="#2B211B" stroke-width="3"/>' +
     // Curtains, tied back, stirring a little.
-    '<path class="curtain" d="M211 7q9 0 9 20-3 20 3 44h-12z" fill="#7A3E3A" opacity=".9"/>' +
-    '<path class="curtain curtain2" d="M329 7q-9 0-9 20 3 20-3 44h12z" fill="#7A3E3A" opacity=".9"/>' +
-    '<rect x="206" y="70" width="128" height="5" rx="2" fill="#4A382D"/>'
+    '<path class="curtain" d="M211 7q9 0 9 20-3 20 3 44h-12z" fill="#7A3E3A" opacity=".78"/>' +
+    '<path class="curtain curtain2" d="M329 7q-9 0-9 20 3 20-3 44h12z" fill="#7A3E3A" opacity=".78"/>' +
+    '<rect x="206" y="70" width="128" height="5" rx="2" fill="#4A382D"/><rect x="206" y="70" width="128" height="1" rx=".5" fill="#6B5040"/>' +
+    (isWinter ? '<path d="M208 70q6-1.6 12-.6t14 .2 16-.4 18 .3 16-.5 14 .4 14-.3 18 .1 10 .8z" fill="#DCE4EF" opacity=".85"/>' : '')
   )
 }
 
@@ -671,7 +703,10 @@ const screenArt = (id: string, x: number, y: number, w: number, h: number, isWor
 
 const computerArt = (computer: string, isWorking: boolean) => {
   const halo = (cx: number, cy: number, color: string) =>
-    isWorking ? `<g opacity=".16"><ellipse class="glow" cx="${cx}" cy="${cy}" rx="30" ry="18" fill="${color}"/></g>` : ''
+    isWorking
+      ? `<radialGradient id="h${color.slice(1)}"><stop offset="0" stop-color="${color}" stop-opacity=".6"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>` +
+        `<g opacity=".45"><ellipse class="glow" cx="${cx}" cy="${cy}" rx="32" ry="20" fill="url(#h${color.slice(1)})"/></g>`
+      : ''
   const code = ['#67C5B8', '#E09F4B', '#C7A6F4']
   switch (computer) {
     case 'monitor':
@@ -719,15 +754,17 @@ const computerArt = (computer: string, isWorking: boolean) => {
 
 // The wall clock tells the real time: its hands turn once in 12 hours, an hour and a minute.
 const clockArt = () =>
-  '<g transform="translate(186 34)"><g class="pend"><path d="M0 0v9" stroke="#B9874B" stroke-width="1"/><circle cy="11" r="2.4" fill="#E7B76B"/></g></g>' +
-  '<rect x="179" y="16" width="14" height="19" rx="3" fill="#5B4233" opacity=".55"/>' +
-  '<circle cx="186" cy="24" r="8.2" fill="#E8D9B6" stroke="#5B4233" stroke-width="1.8"/>' +
-  [0, 90, 180, 270].map(a => `<path d="M186 17.6v1.6" stroke="#5B4233" stroke-width="1" transform="rotate(${a} 186 24)"/>`).join('') +
+  '<g transform="translate(186 34)"><g class="pend"><path d="M0 0v6" stroke="#B9874B" stroke-width="1.1"/><circle cy="8" r="2.2" fill="#E7B76B"/></g></g>' +
+  '<rect x="177.5" y="15" width="17" height="20" rx="4" fill="#5B4233" opacity=".55"/>' +
+  '<circle cx="186" cy="24" r="10" fill="#F3E6C8" stroke="#5B4233" stroke-width="2"/>' +
+  [0, 90, 180, 270]
+    .map(a => `<path d="M186 15.8v2.2" stroke="#5B4233" stroke-width="1.4" stroke-linecap="round" transform="rotate(${a} 186 24)"/>`)
+    .join('') +
   '<g transform="translate(186 24)">' +
-  `<g class="hh"><path d="M0 .8V-4.2" stroke="${INK}" stroke-width="1.6" stroke-linecap="round"/></g>` +
-  `<g class="mh"><path d="M0 1V-6.4" stroke="${INK}" stroke-width="1.1" stroke-linecap="round"/></g>` +
-  '<g class="sh"><path d="M0 1.4V-6.8" stroke="#C4694E" stroke-width=".55" stroke-linecap="round"/></g>' +
-  `<circle r="1" fill="${INK}"/></g>`
+  `<g class="hh"><path d="M0 1V-5" stroke="${INK}" stroke-width="2.2" stroke-linecap="round"/></g>` +
+  `<g class="mh"><path d="M0 1.2V-7.8" stroke="${INK}" stroke-width="1.5" stroke-linecap="round"/></g>` +
+  '<g class="sh"><path d="M0 1.6V-8.2" stroke="#C4694E" stroke-width=".7" stroke-linecap="round"/></g>' +
+  `<circle r="1.3" fill="${INK}"/></g>`
 
 export const nookSvg = (n: Nook) => {
   const stage = stageOf(n.level)
@@ -745,7 +782,7 @@ export const nookSvg = (n: Nook) => {
   const style =
     KEYFRAMES +
     `.dawn{animation:${daily('dawn')}}.daysky{animation:${daily('daysky')}}.dusk{animation:${daily('dusk')}}` +
-    `.night{animation:${daily('night')}}.lit{animation:${daily('lit')}}.clouds{animation:${daily('clouds')}}.beam{animation:${daily('beam')}}` +
+    `.night{animation:${daily('night')}}.lit{animation:${daily('lit')}}.clouds{animation:${daily('clouds')}}` +
     `.orbit{animation:orbit 86400s linear ${day(86400)} infinite}.counter{animation:counter 86400s linear ${day(86400)} infinite}` +
     `.hh{animation:spin 43200s linear ${day(43200)} infinite}.mh{animation:spin 3600s linear ${day(3600)} infinite}` +
     `.sh{animation:spin 60s steps(60) ${day(60)} infinite}` +
@@ -764,7 +801,7 @@ export const nookSvg = (n: Nook) => {
     `.led{animation:${loop('led', 3, 'linear')}}` +
     `.glow{animation:${loop('glow', 7.5)}}` +
     `.steam{animation:${loop('steam', 6.5)}}.steam2{animation-delay:${lock(6.5, 3.2)}}` +
-    `.star{animation:${loop('twinkle', 5)}}` +
+    `.star{animation:${loop('twinkle', 5)}}.bulb{animation:${loop('bulb', 4)}}` +
     `.cloud{animation:${loop('drift', 46, 'linear')}}.cloud2{animation:${loop('drift', 62, 'linear', 30)}}` +
     `.bird{animation:${loop('bird', 38, 'linear')}}.wings{transform-box:fill-box;transform-origin:center;animation:${loop('wings', 0.5)}}` +
     `.shoot{animation:${loop('shoot', 41, 'ease-out')}}` +
@@ -792,16 +829,20 @@ export const nookSvg = (n: Nook) => {
     MOTION_HELD
 
   const [deskFront, deskTop, deskGrain] = DESKS[n.decor.desk] ?? ['#3A2C24', '#4A382D', '#2C211B']
+  const isWinter = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)
+  const bulbs = isWinter ? ['#E5655A', '#6FBF8B', '#FFCF70'] : ['#FFCF70']
   const lanterns =
-    '<path d="M6 5q97 16 194 0" fill="none" stroke="#3B3654" stroke-width="1"/>' +
+    '<path d="M4 5Q102 23 200 5Q298 23 396 5" fill="none" stroke="#3B3654" stroke-width="1"/>' +
     Array.from({ length: 15 }, (_, i) => {
-      const x = 12 + i * 12.6
-      const y = 5 + 16 * (1 - ((x - 103) / 97) ** 2) * 0.5
+      const x = 14 + i * 26.5
+      const t = ((x - 4) % 196) / 196
+      const y = 5 + 36 * t * (1 - t)
+      const color = bulbs[i % bulbs.length] ?? '#FFCF70'
 
       return i < n.badges
-        ? `<circle cx="${x.toFixed(1)}" cy="${(y + 3).toFixed(1)}" r="5" fill="#FFCF70" opacity=".14"/>` +
-            `<rect class="star" style="animation-delay:${lock(5, i * 1.3)}" x="${(x - 2).toFixed(1)}" y="${y.toFixed(1)}" width="4" height="5.5" rx="1.4" fill="#FFCF70"/>`
-        : `<rect x="${(x - 2).toFixed(1)}" y="${y.toFixed(1)}" width="4" height="5.5" rx="1.4" fill="#3B3654"/>`
+        ? `<circle cx="${x.toFixed(1)}" cy="${(y + 3.5).toFixed(1)}" r="5" fill="${color}" opacity=".22"/>` +
+            `<rect class="bulb" style="animation-delay:${lock(4, i * 1.3)}" x="${(x - 2).toFixed(1)}" y="${(y + 0.8).toFixed(1)}" width="4" height="5.5" rx="1.4" fill="${color}"/>`
+        : `<circle cx="${x.toFixed(1)}" cy="${(y + 2.5).toFixed(1)}" r="1.4" fill="#3B3550" opacity=".8"/>`
     }).join('')
   const shelf =
     '<rect x="8" y="36" width="82" height="3.5" rx="1.2" fill="#4A382D"/><path d="M14 39.5v4M84 39.5v4" stroke="#3A2C24" stroke-width="2"/>' +
@@ -827,43 +868,83 @@ export const nookSvg = (n: Nook) => {
         `<path class="spark" d="${star(55, 30, 3)}" fill="#FFC94D"/>`
       : ''
   const mascot =
-    '<ellipse cx="124" cy="76" rx="22" ry="4" fill="#5E7A5F"/>' +
-    `<g transform="translate(96 22) scale(.86)"><g class="hop"><g class="b">${bodyOf(stage)}${faces}</g></g>${sparkles}</g>`
+    `<ellipse cx="${CX}" cy="77" rx="25" ry="1.8" fill="#000" opacity=".3"/>` +
+    `<ellipse cx="${CX}" cy="74.6" rx="22" ry="3.4" fill="#8A4B5E"/><ellipse cx="${CX}" cy="73.6" rx="17" ry="1.8" fill="#A35E72" opacity=".8"/>` +
+    `<g transform="translate(${CX - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="b">${bodyOf(stage)}${faces}</g></g>${sparkles}</g>`
   const working = n.isWorking
-    ? '<rect x="104" y="70.5" width="40" height="5.5" rx="1.6" fill="#2B3140" stroke="#3E4658" stroke-width=".8"/>' +
-      '<path d="M107 73h34" stroke="#5A6378" stroke-width="1.2" stroke-dasharray="2 1.2"/>' +
-      `<g class="tap"><ellipse cx="114" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
-      `<g class="tap tap2"><ellipse cx="134" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
-      '<circle class="dot" cx="146" cy="31" r="1.3" fill="#E6E1D6"/><circle class="dot dot2" cx="151" cy="29" r="1.3" fill="#E6E1D6"/>' +
-      '<circle class="dot dot3" cx="156" cy="27" r="1.3" fill="#E6E1D6"/>'
+    ? `<rect x="${CX - 20}" y="70.5" width="40" height="5.5" rx="1.6" fill="#2B3140" stroke="#3E4658" stroke-width=".8"/>` +
+      `<path d="M${CX - 17} 73h34" stroke="#5A6378" stroke-width="1.2" stroke-dasharray="2 1.2"/>` +
+      `<g class="tap"><ellipse cx="${CX - 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
+      `<g class="tap tap2"><ellipse cx="${CX + 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
+      [0, 1, 2].map(i => `<circle class="dot${i > 0 ? ` dot${i + 1}` : ''}" cx="${CX + 24 + i * 5}" cy="${26 - i * 2}" r="1.3" fill="#E6E1D6"/>`).join('')
     : ''
-  // The sun through the window lays a warm patch on the desk in the middle of the day.
-// Opacity sits on a wrapper because the CSS animation's opacity replaces the element's own.
-  const sunbeam = '<g opacity=".1"><path class="beam" d="M214 70h112l-40 26h-112z" fill="#FFE7A8"/></g>'
+  // Light: the lamp warms the desk and the companion's near side, the screen cools its far side
+  // while it works, and the window throws the hour's colour onto the desk.
+  const lampColor = LAMP_LIGHT[n.decor.lamp] ?? '#F4C26B'
+  const warmth =
+    `<radialGradient id="dp"><stop offset="0" stop-color="${lampColor}" stop-opacity=".35"/><stop offset="1" stop-color="${lampColor}" stop-opacity="0"/></radialGradient>` +
+    '<g class="lit"><ellipse cx="50" cy="79" rx="46" ry="5" fill="url(#dp)"/></g>'
+  const rims =
+    `<radialGradient id="wr"><stop offset="0" stop-color="${lampColor}" stop-opacity=".28"/><stop offset="1" stop-color="${lampColor}" stop-opacity="0"/></radialGradient>` +
+    `<g class="lit"><ellipse cx="${CX - 22}" cy="48" rx="16" ry="24" fill="url(#wr)"/></g>` +
+    (n.isWorking
+      ? '<radialGradient id="cr"><stop offset="0" stop-color="#7FD6E0" stop-opacity=".3"/><stop offset="1" stop-color="#7FD6E0" stop-opacity="0"/></radialGradient>' +
+        `<ellipse cx="${CX + 24}" cy="50" rx="16" ry="22" fill="url(#cr)"/>`
+      : '')
+  // Opacity sits on a wrapper because the CSS animation's opacity replaces the element's own.
+  const spill = (
+    [
+      ['dawn', '#F7B08A', 0.14],
+      ['daysky', '#FFF1C9', 0.14],
+      ['dusk', '#E8825A', 0.14],
+      ['night', '#8FA8FF', 0.08],
+    ] as const
+  )
+    .map(([cls, color, alpha]) => `<g opacity="${alpha}"><path class="${cls}" d="M214 76h112l-26 20h-112z" fill="${color}"/></g>`)
+    .join('')
+  const shade = (cx: number, rx: number) => `<ellipse cx="${cx}" cy="76.6" rx="${rx}" ry="1.6" fill="#000" opacity=".3"/>`
+  const [lampX, lampRx] = LAMP_FOOT[n.decor.lamp] ?? [0, 0]
+  const shadows =
+    (lampRx > 0 ? shade(lampX, lampRx) : '') +
+    shade(71, 9) +
+    shade(178, SCREEN_FOOT[n.decor.computer] ?? 25) +
+    shade(354, 11) +
+    (n.isChestReady ? shade(384, 13) : '')
+  const vignette =
+    '<radialGradient id="vg" cx=".5" cy=".45" r=".75"><stop offset=".55" stop-color="#0B0C12" stop-opacity="0"/><stop offset="1" stop-color="#0B0C12" stop-opacity=".45"/></radialGradient>' +
+    '<rect width="400" height="96" rx="10" fill="url(#vg)"/>'
 
   return (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 96" width="400" height="96">' +
     `<style>${style}</style>` +
     '<defs><linearGradient id="mb" x1="0" y1="0" x2="0" y2="1">' +
-    `<stop offset="0" stop-color="${stage.light}"/><stop offset="1" stop-color="${stage.body}"/></linearGradient></defs>` +
-    `<rect x="0" y="0" width="400" height="96" rx="10" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
-    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock) +
+    `<stop offset="0" stop-color="${stage.light}"/><stop offset="1" stop-color="${stage.body}"/></linearGradient>` +
+    '<clipPath id="room"><rect width="400" height="96" rx="10"/></clipPath></defs>' +
+    '<g clip-path="url(#room)">' +
+    `<rect x="0" y="0" width="400" height="96" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
+    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter) +
     flowersArt(n.quests, lock) +
     petArt(n.decor.pet) +
     lanterns +
     clockArt() +
     crest +
     shelf +
-    `<rect x="0" y="76" width="400" height="20" fill="${deskFront}"/><rect x="0" y="76" width="400" height="2" fill="${deskTop}"/>` +
-    `<path d="M60 86h90M220 90h120M20 92h40" stroke="${deskGrain}" stroke-width="1"/>` +
-    sunbeam +
+    // The desk has a lit top where things stand, a bevelled lip and a darker front.
+    `<rect x="0" y="76" width="400" height="20" fill="${deskFront}"/><rect x="0" y="76" width="400" height="6" fill="${deskTop}"/>` +
+    `<rect x="0" y="82" width="400" height="1.4" fill="${mix(deskTop, '#FFFFFF', 0.16)}"/>` +
+    `<path d="M40 90h70M240 91h90" stroke="${deskGrain}" stroke-width=".9" opacity=".7"/>` +
+    spill +
+    warmth +
+    shadows +
     lampArt(n.decor.lamp) +
     mugArt(n.decor.mug, n.tier) +
     computerArt(n.decor.computer, n.isWorking) +
     mascot +
     working +
+    rims +
     plantArt(n.decor.plant) +
+    vignette +
     chest +
-    '</svg>'
+    '</g></svg>'
   )
 }

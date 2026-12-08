@@ -1,6 +1,8 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
+import { DEFAULT_DECOR, keepsakesOf, nookSvg } from '../hooks/art'
+
 const BAND = {
   plugin: 'code-quest',
   component: 'AbovePrompt',
@@ -87,9 +89,9 @@ test('a commit, a green test and an edit level the band up on vscode', async ($,
   // 22 + 17 for the commit and the test, 4 for the edit, 5 for the turn, 3 badges of 25: 123 XP.
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect((await band.find({ type: 'Text', text: /^Lv 2$/ }))?.text).toBe('Lv 2')
-  expect(await band.find({ type: 'Text', text: /^23\/150$/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^23\/150 to Lv 3$/ })).toBeDefined()
   expect(await band.find({ type: 'Svg' })).toBeDefined()
-  expect(await band.find({ type: 'Text', text: /1d/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /1-day streak/ })).toBeDefined()
   await band.unmount()
 
   expect(placed.length).toBe(1)
@@ -124,14 +126,14 @@ test('an errored or denied call goes back as the engine answered it, and breaks 
     await $.tool.call({ tool: 'Edit', file_path: `/f${i}.js`, old_string: 'a', new_string: 'b' })
   }
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await band.find({ type: 'Text', text: /⚡ 4/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /combo 4/ })).toBeDefined()
 
   const errored = await $.tool.call({ tool: 'Bash', command: 'yarn test' })
   expect(errored).toMatchObject(failed)
   const denied = await $.tool.call({ tool: 'Read', file_path: '/x' })
   expect(denied.deny).toBe('no access')
 
-  expect(await band.find({ type: 'Text', text: /⚡/ })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: /combo/ })).toBeUndefined()
   // The companion looks sad after the error.
   expect((await band.find({ type: 'Svg' }))?.text ?? '').toBeDefined()
   await band.unmount()
@@ -211,7 +213,7 @@ test('a v1 profile survives, and a fifth day in a row after midnight earns its b
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const before = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await before.find({ type: 'Text', text: /4d/ })).toBeDefined()
+  expect(await before.find({ type: 'Text', text: /4-day streak/ })).toBeDefined()
   await before.unmount()
 
   await $.turn.start({ text: 'late shift', turnId: 't1' })
@@ -419,4 +421,34 @@ test('a slot with nothing else unlocked says at which level it opens', async ($,
   expect((await room.find({ key: 'decor-pet' }))?.text).toBe('Pet: No pet · Lv 3')
   expect((await room.find({ key: 'decor-wall' }))?.text).toContain('▸')
   await room.unmount()
+})
+
+// The room as the art draws it, at a given moment: the busiest room unless told otherwise.
+const roomAt = (when: Date, level = 31) =>
+  nookSvg({
+    level,
+    now: when.getTime(),
+    isWorking: true,
+    mood: 'cheer',
+    moodAt: when.getTime() - 1000,
+    activeAt: when.getTime(),
+    tier: 30,
+    keepsakes: keepsakesOf(['first-step', 'green-light', 'first-commit', 'flow-25', 'night-owl', 'streak-5', 'streak-10']),
+    isChestReady: true,
+    badges: 15,
+    quests: 3,
+    decor: { ...DEFAULT_DECOR, computer: 'dual', lamp: 'paper', pet: 'cat', plant: 'monstera' },
+  })
+
+test('snow falls from December to Twelfth Night and not in summer', () => {
+  expect(roomAt(new Date(2026, 6, 15, 12, 0))).not.toContain('animation:snow')
+  expect(roomAt(new Date(2026, 11, 1, 12, 0))).toContain('animation:snow')
+  expect(roomAt(new Date(2027, 0, 6, 23, 0))).toContain('animation:snow')
+  expect(roomAt(new Date(2027, 0, 7, 0, 30))).not.toContain('animation:snow')
+})
+
+test('the busiest room stays well under the 131072-character drawing limit', () => {
+  for (const level of [1, 5, 12, 21, 31]) {
+    expect(roomAt(new Date(2026, 11, 24, 21, 0), level).length).toBeLessThan(131072 / 2)
+  }
 })

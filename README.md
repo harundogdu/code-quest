@@ -33,6 +33,7 @@ Built and tested on Claude Code 2.1.336. It draws in the terminal, in VS Code an
   - The window follows your local time: dawn, midday sun, dusk, then a night sky with stars.
   - The wall clock tells the real time.
   - Lanterns light up for the badges you earn, flowers bloom for finished quests, and a chest waits on the desk.
+  - In December the lanterns turn red and green, and snow falls outside the window until Twelfth Night.
 - **The companion.**
   - It grows from Egg to Sprout, Bot, Drake and finally Legend.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.

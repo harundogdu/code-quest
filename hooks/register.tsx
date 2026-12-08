@@ -1388,17 +1388,29 @@ export const register: Register = on => {
       )
     }
 
+    // One quiet line for the streak, the combo and today, beside the level: no new row.
+    const pace = [
+      v.streak > 0 ? `${v.streak}-day streak` : '',
+      v.combo >= 3 ? `combo ${v.combo}` : '',
+      isRoomy ? `+${v.todayXp} today` : '',
+    ]
+      .filter(part => part !== '')
+      .join(' · ')
     const status = (
       <Box flexDirection="column" flexGrow={1} minWidth={30}>
         <Box flexDirection="row" alignItems="center" gap={1}>
           <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
           {isRoomy && <Text dimColor>{`${v.title} · ${stage.name}`}</Text>}
           <Box flexGrow={1} />
-          {v.streak > 0 && <Text color="#E09F4B">{`🔥 ${v.streak}d`}</Text>}
-          {v.combo >= 3 && <Text color="#67C5B8">{`⚡ ${v.combo}`}</Text>}
-          {isRoomy && <Text dimColor>{`+${v.todayXp} today`}</Text>}
+          {pace !== '' && <Text dimColor>{pace}</Text>}
         </Box>
-        <Progress label="XP" value={v.into} max={v.need} valueText={`${v.into}/${v.need}`} color={hasArt ? '#E09F4B' : 'warning'} />
+        <Progress
+          label="XP"
+          value={v.into}
+          max={v.need}
+          valueText={`${v.into}/${v.need} to Lv ${v.level + 1}`}
+          color={hasArt ? '#E09F4B' : 'warning'}
+        />
         <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
           <Button
             key="tab-quests"
@@ -1429,7 +1441,6 @@ export const register: Register = on => {
             onPress={guarded($, () => showTab($, 'ranks'))}
           />
           {v.isChestReady && <Button key="chest" variant="primary" label="Open chest" onPress={guarded($, () => doChest($))} />}
-          {open !== 'none' && <Button key="close" label="✕" dimColor onPress={guarded($, () => update($, tab, () => 'none' as Tab))} />}
         </Box>
       </Box>
     )
@@ -1441,7 +1452,13 @@ export const register: Register = on => {
           {status}
         </Box>
         {said !== '' && <Text color="#E7B76B">{said}</Text>}
-        {panel}
+        {panel !== null && hasArt ? (
+          <Box flexDirection="column" borderStyle="round" borderColor="#39323F" paddingX={1}>
+            {panel}
+          </Box>
+        ) : (
+          panel
+        )}
       </Box>
     )
   })
