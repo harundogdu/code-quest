@@ -76,6 +76,7 @@ declare module 'claude-code' {
       tab: Tab
       chestWin: number
       chestFind: string
+      isChestFresh: boolean
       finds: string[]
       seat: Seat | null
       board: Board | null

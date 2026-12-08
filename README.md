@@ -70,10 +70,10 @@ what the new one saved.
 - **Today's card.** "Copy today's card" in the quests panel, or `/quest card`, gives you a few lines to paste into a
   chat: level, streak, badges, today's XP and counts, and the sky. It holds no nickname, file or repository name.
 - **Badges.** Fifteen of them, from your first green test to a ten-day streak. The wall shows the ones you earned
-  and the three you are closest to, with a ring for how far along you are.
+  and the three you are closest to, each with a ring and a count of how far along you are, or what earns it.
 
   ![The badge wall: three earned medals, three in progress and nine more to go](docs/badges.png)
-- **Daily chest.** Open it once a day for a handful of bonus XP.
+- **Daily chest.** Open it once a day for a handful of bonus XP. After your next prompt it folds into one line.
 - **Keepsakes.** The chest may also hold a keepsake, and your first one always does. There are ten to collect, from
   a rubber duck to a dragon egg, in three rarities: common, rare and legendary. The newest ones stand on the shelf in
   your room beside your badge keepsakes, and the badges panel shows the whole collection.

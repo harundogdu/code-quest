@@ -573,7 +573,9 @@ test('the band names the sky, and the card goes to the clipboard with counts but
 
 test('the badge wall shows what was earned, the three closest, and a count of the rest', async ($, on) => {
   engine(on)
-  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1, badges: ['first-step', 'green-light', 'flow-25'] } })
+  mock.store(on, {
+    profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1, badges: ['first-step', 'green-light', 'flow-25'], counts: { tests: 20 } },
+  })
   mock.clock(on, { now: NOW })
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
@@ -583,6 +585,9 @@ test('the badge wall shows what was earned, the three closest, and a count of th
   expect(drawn).toContain('First step')
   expect(drawn).toContain('+9')
   expect(drawn).not.toContain('Quest master')
+  // How far along each of the closest is, on the wall itself.
+  expect(drawn).toContain('20/50')
+  expect(drawn).not.toContain('Next: ')
   await wall.unmount()
 })
 
@@ -798,5 +803,34 @@ test('the terminal shows the agents as text, a teammate by its name', async ($, 
   expect(await band.find({ type: 'Text', text: 'reviewer' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: 'teammate' })).toBeUndefined()
   expect(await band.find({ type: 'Svg' })).toBeUndefined()
+  await band.unmount()
+})
+
+test('the chest folds into one line at the next prompt and goes when a new chest is ready', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 2, bestStreak: 2 } })
+  const clock = mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('chest'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: /It is on your shelf now/ })).toBeDefined()
+
+  await $.turn.start({ text: 'next', turnId: 't1' })
+  expect(await band.find({ type: 'Text', text: /It is on your shelf now/ })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: /^Daily chest: \+\d+ XP$/ })).toBeDefined()
+  await $.turn.complete(answered('t1'))
+
+  // A new day's chest is waiting: yesterday's line goes.
+  await clock.set(new Date(2026, 11, 9, 10, 0).getTime())
+  await $.turn.start({ text: 'tomorrow', turnId: 't2' })
+  expect(await band.find({ type: 'Text', text: /^Daily chest: / })).toBeUndefined()
+  await $.turn.complete(answered('t2'))
+
+  // The folded line opens the collection; the second chest may or may not have held a find.
+  await $.command.run(typed('chest'))
+  await $.turn.start({ text: 'later', turnId: 't3' })
+  await band.press({ key: 'collection' })
+  expect(await band.find({ type: 'Text', text: /^Keepsakes [12]\/10/ })).toBeDefined()
   await band.unmount()
 })

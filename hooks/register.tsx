@@ -34,21 +34,21 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const AGENT_TOOLS = new Set(['Agent', 'Task'])
 
 const BADGES = [
-  { id: 'first-step', name: 'First step', glyph: '1', hint: 'Finish your first turn' },
-  { id: 'green-light', name: 'Green light', glyph: '✓', hint: 'Run a passing test' },
-  { id: 'red-to-green', name: 'Red to green', glyph: '↻', hint: 'Fix a failing test in the same session' },
-  { id: 'first-commit', name: 'First commit', glyph: '●', hint: 'Make a commit' },
-  { id: 'first-pr', name: 'PR hunter', glyph: '⇡', hint: 'Open a pull request' },
-  { id: 'flow-25', name: 'Flow state', glyph: '≈', hint: '25 tool calls in a row without an error' },
-  { id: 'refactor-storm', name: 'Refactor storm', glyph: '✎', hint: '15 edits in one turn' },
-  { id: 'night-owl', name: 'Night owl', glyph: '☾', hint: 'Finish a turn after midnight' },
-  { id: 'streak-5', name: 'Five in a row', glyph: '5', hint: 'Work five days in a row' },
-  { id: 'streak-10', name: 'Ten in a row', glyph: '10', hint: 'Work ten days in a row' },
-  { id: 'unstoppable', name: 'Unstoppable', glyph: '∞', hint: '50 tool calls in a row without an error' },
-  { id: 'test-pilot', name: 'Test pilot', glyph: 'T', hint: 'Run the tests 50 times' },
-  { id: 'shipper', name: 'Shipper', glyph: '⚑', hint: 'Open 10 pull requests' },
-  { id: 'centurion', name: 'Centurion', glyph: 'C', hint: 'Finish 100 turns' },
-  { id: 'quest-master', name: 'Quest master', glyph: '★', hint: 'Claim all three quests in one day' },
+  { id: 'first-step', name: 'First step', glyph: '1', hint: 'Finish your first turn', goal: 'finish a turn' },
+  { id: 'green-light', name: 'Green light', glyph: '✓', hint: 'Run a passing test', goal: 'pass a test' },
+  { id: 'red-to-green', name: 'Red to green', glyph: '↻', hint: 'Fix a failing test in the same session', goal: 'fix a red test' },
+  { id: 'first-commit', name: 'First commit', glyph: '●', hint: 'Make a commit', goal: 'commit once' },
+  { id: 'first-pr', name: 'PR hunter', glyph: '⇡', hint: 'Open a pull request', goal: 'open a PR' },
+  { id: 'flow-25', name: 'Flow state', glyph: '≈', hint: '25 tool calls in a row without an error', goal: '' },
+  { id: 'refactor-storm', name: 'Refactor storm', glyph: '✎', hint: '15 edits in one turn', goal: '15 edits/turn' },
+  { id: 'night-owl', name: 'Night owl', glyph: '☾', hint: 'Finish a turn after midnight', goal: 'after midnight' },
+  { id: 'streak-5', name: 'Five in a row', glyph: '5', hint: 'Work five days in a row', goal: '' },
+  { id: 'streak-10', name: 'Ten in a row', glyph: '10', hint: 'Work ten days in a row', goal: '' },
+  { id: 'unstoppable', name: 'Unstoppable', glyph: '∞', hint: '50 tool calls in a row without an error', goal: '' },
+  { id: 'test-pilot', name: 'Test pilot', glyph: 'T', hint: 'Run the tests 50 times', goal: '' },
+  { id: 'shipper', name: 'Shipper', glyph: '⚑', hint: 'Open 10 pull requests', goal: '' },
+  { id: 'centurion', name: 'Centurion', glyph: 'C', hint: 'Finish 100 turns', goal: '' },
+  { id: 'quest-master', name: 'Quest master', glyph: '★', hint: 'Claim all three quests in one day', goal: 'all 3 quests' },
 ] as const
 type BadgeId = (typeof BADGES)[number]['id']
 
@@ -182,6 +182,7 @@ const isHidden = atom({ plugin: 'code-quest', key: 'isHidden' } as const, false)
 const tab = atom({ plugin: 'code-quest', key: 'tab' } as const, 'none' as Tab)
 const chestWin = atom({ plugin: 'code-quest', key: 'chestWin' } as const, 0)
 const chestFind = atom({ plugin: 'code-quest', key: 'chestFind' } as const, '')
+const isChestFresh = atom({ plugin: 'code-quest', key: 'isChestFresh' } as const, false)
 const finds = atom({ plugin: 'code-quest', key: 'finds' } as const, [] as string[])
 const seat = atom({ plugin: 'code-quest', key: 'seat' } as const, null as Seat | null)
 const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Board | null)
@@ -578,8 +579,6 @@ const lockedByProgress = (v: View) => {
   return open
 }
 
-const nextBadge = (v: View) => lockedByProgress(v)[0]
-
 const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null, found: readonly string[]) => {
   const c = v.counts
   const owned = new Set(v.badges)
@@ -659,7 +658,7 @@ const gallerySvg = (v: View) => {
   const count = earned.length + closest.length + (rest > 0 ? 1 : 0)
   const columns = Math.min(GALLERY_COLUMNS, Math.max(count, 1))
   const rows = Math.max(1, Math.ceil(count / GALLERY_COLUMNS))
-  const spot = (i: number) => [(i % GALLERY_COLUMNS) * CELL_W + CELL_W / 2, Math.floor(i / GALLERY_COLUMNS) * CELL_H + 24] as const
+  const spot = (i: number) => [(i % GALLERY_COLUMNS) * CELL_W + CELL_W / 2, Math.floor(i / GALLERY_COLUMNS) * CELL_H + 22] as const
   const text = (x: number, y: number, size: number, weight: number, fill: string, body: string) =>
     `<text x="${x}" y="${y}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}">${body}</text>`
   const medals = earned
@@ -675,14 +674,16 @@ const gallerySvg = (v: View) => {
         `<clipPath id="c${i}"><circle cx="${x}" cy="${y}" r="16"/></clipPath>` +
         text(x, y + 4.5, badge.glyph.length > 1 ? 11 : 14, 800, '#5A2F06', badge.glyph) +
         '</g>' +
-        text(x, y + 36, 9, 600, '#E9A23B', badge.name)
+        text(x, y + 34, 9, 600, '#E9A23B', badge.name)
       )
     })
     .join('')
   const arc = 2 * Math.PI * 18
   const pending = closest
-    .map(({ badge, share }, j) => {
+    .map(({ badge, progress, share }, j) => {
       const [x, y] = spot(earned.length + j)
+      // Under the name, how far along it is, or for a one-off what earns it.
+      const howFar = progress === null ? badge.goal : `${Math.min(progress[0], progress[1])}/${progress[1]}`
       const ring =
         share > 0
           ? `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="#E09F4B" stroke-width="2.4" stroke-linecap="round" ` +
@@ -694,7 +695,8 @@ const gallerySvg = (v: View) => {
         ring +
         `<circle cx="${x}" cy="${y}" r="15" fill="#24222C" stroke="#4A4553" stroke-width="1.2"/>` +
         text(x, y + 4.5, badge.glyph.length > 1 ? 11 : 14, 800, '#8B8794', badge.glyph) +
-        text(x, y + 36, 9, 600, '#8B8794', badge.name)
+        text(x, y + 34, 9, 600, '#8B8794', badge.name) +
+        text(x, y + 45, 8, 500, '#6E6A78', howFar)
       )
     })
     .join('')
@@ -703,7 +705,7 @@ const gallerySvg = (v: View) => {
     rest > 0
       ? `<circle cx="${mx}" cy="${my}" r="15" fill="none" stroke="#4A4553" stroke-width="1.2" stroke-dasharray="3 3"/>` +
         text(mx, my + 4.5, 12, 800, '#8B8794', `+${rest}`) +
-        text(mx, my + 36, 9, 600, '#8B8794', 'more')
+        text(mx, my + 34, 9, 600, '#8B8794', 'more')
       : ''
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${columns * CELL_W} ${rows * CELL_H}" width="${columns * CELL_W}" height="${rows * CELL_H}">` +
@@ -1185,6 +1187,7 @@ const doChest = async ($: EngineInterface) => {
   if (won !== null) {
     await update($, chestWin, () => won.chest)
     await update($, chestFind, () => found?.id ?? '')
+    await update($, isChestFresh, () => true)
     await update($, tab, () => 'chest' as Tab)
   }
   await update($, note, () => (won === null ? 'The chest is empty until tomorrow.' : ''))
@@ -1377,6 +1380,8 @@ export const register: Register = on => {
         const picked = SPINNER_WORDS[Math.floor(Math.random() * SPINNER_WORDS.length)] ?? ''
         const now = await $.clock.now()
         await update($, word, () => picked)
+        // The chest's big moment lasts until the next prompt, then it folds into one line.
+        await update($, isChestFresh, () => false)
         await update($, game, g => ({ ...g, live: { ...g.live, turn: EMPTY_TURN, mood: 'idle' as Mood, activeAt: now } }))
         await refreshProfile($)
         await loadDecor($)
@@ -1588,7 +1593,6 @@ export const register: Register = on => {
         </Box>
       )
     } else if (open === 'badges') {
-      const upcoming = nextBadge(v)
       const wall = gallerySvg(v)
       const shelfBook = findsSvg(foundNow)
       panel = (
@@ -1606,12 +1610,6 @@ export const register: Register = on => {
               ? `Keepsakes ${foundNow.length}/${FINDS.length}: the collection is complete.`
               : `Keepsakes ${foundNow.length}/${FINDS.length}: the daily chest may hold one you do not have yet.`}
           </Text>
-          {upcoming !== undefined && (
-            <Text dimColor>
-              {`Next: ${upcoming.badge.name}, ${upcoming.badge.hint.toLowerCase()}` +
-                (upcoming.progress === null ? '' : ` (${Math.min(upcoming.progress[0], upcoming.progress[1])}/${upcoming.progress[1]})`)}
-            </Text>
-          )}
         </Box>
       )
     } else if (open === 'ranks') {
@@ -1704,10 +1702,17 @@ export const register: Register = on => {
           )}
         </Box>
       )
-    } else if (open === 'chest') {
+    } else if (open === 'chest' && !v.isChestReady) {
       const won = await read($, chestWin)
       const found = findOf(await read($, chestFind))
-      panel = (
+      panel = !(await read($, isChestFresh)) ? (
+        <Box flexDirection="row" alignItems="center" gap={1}>
+          <Text color="#E7B76B">{`Daily chest: +${won} XP`}</Text>
+          {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`· ${findLine(found)}`}</Text>}
+          <Box flexGrow={1} />
+          <Button key="collection" label="Collection" onPress={guarded($, () => showTab($, 'badges'))} />
+        </Box>
+      ) : (
         <Box flexDirection="row" alignItems="center" gap={2}>
           {art(chestSvg(won, found?.id), found === undefined ? `The chest held ${won} XP` : `The chest held ${won} XP and a ${found.name}`, 112, 84)}
           <Box flexDirection="column">
