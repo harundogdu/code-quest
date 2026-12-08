@@ -60,6 +60,7 @@ const QUESTS: readonly Quest[] = [
   { id: 'pr-1', text: 'Open a pull request', kind: 'prs', target: 1, reward: 60 },
 ]
 const QUESTS_A_DAY = 3
+const MAX_RESTS = 2
 
 type Milestone = { kind: 'prs' | 'commits' | 'pushes' | 'tests' | 'builds'; xp: number; pattern: RegExp }
 
@@ -146,6 +147,9 @@ const EMPTY_PROFILE: Profile = {
   claimed: [],
   chestDay: '',
   chests: 0,
+  rests: 0,
+  restedOn: '',
+  restsSpent: 0,
 }
 const EMPTY_GAME: Game = {
   profile: EMPTY_PROFILE,
@@ -153,7 +157,7 @@ const EMPTY_GAME: Game = {
 }
 
 // Bump the tag when Game's fields change: a reload keeps what the old code stored.
-const game = atom({ plugin: 'code-quest', key: 'game' } as const, EMPTY_GAME, { shape: 'game-3' })
+const game = atom({ plugin: 'code-quest', key: 'game' } as const, EMPTY_GAME, { shape: 'game-4' })
 const word = atom({ plugin: 'code-quest', key: 'word' } as const, '')
 const isHidden = atom({ plugin: 'code-quest', key: 'isHidden' } as const, false)
 const tab = atom({ plugin: 'code-quest', key: 'tab' } as const, 'none' as Tab)
@@ -196,20 +200,31 @@ const dayKey = (ms: number) => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 }
 
-const yesterdayKey = (ms: number) => {
-  const d = new Date(ms)
-  d.setDate(d.getDate() - 1)
+// Whole days from one day key to another, counted at local noon so a clock change cannot shift them.
+const daysBetween = (from: string, to: string) => {
+  const noon = (key: string) => {
+    const [year = 0, month = 1, date = 1] = key.split('-').map(Number)
 
-  return dayKey(d.getTime())
+    return new Date(year, month - 1, date, 12).getTime()
+  }
+
+  return Math.round((noon(to) - noon(from)) / 86_400_000)
 }
 
-// Counts today as worked: the streak goes on from yesterday, or starts again.
+// The days nobody worked between the last worked day and today: 0 when that was yesterday.
+const missedSince = (p: Profile, today: string) => (p.day === '' ? Number.POSITIVE_INFINITY : daysBetween(p.day, today) - 1)
+
+// Counts today as worked: the streak goes on from the last worked day when rest days cover the
+// days between, or starts again. A broken streak keeps its rest days for the next one.
 const rollDay = (p: Profile, now: number): Profile => {
   const today = dayKey(now)
   if (p.day === today) {
     return p
   }
-  const streak = p.day === yesterdayKey(now) ? p.streak + 1 : 1
+  const missed = missedSince(p, today)
+  const isKept = p.streak > 0 && missed >= 0 && missed <= p.rests
+  const spent = isKept ? missed : 0
+  const streak = isKept ? p.streak + 1 : 1
 
   return {
     ...p,
@@ -220,12 +235,23 @@ const rollDay = (p: Profile, now: number): Profile => {
     claimed: [],
     streak,
     bestStreak: Math.max(p.bestStreak, streak),
+    rests: p.rests - spent,
+    restedOn: spent > 0 ? today : p.restedOn,
+    restsSpent: spent > 0 ? spent : p.restsSpent,
   }
 }
 
-// Before today's first turn the streak is still alive if yesterday counted.
-const standingStreak = (p: Profile, now: number) =>
-  p.day === dayKey(now) || p.day === yesterdayKey(now) ? p.streak : 0
+// How many rest days this roll into today spent: none when the stored profile had already rolled.
+const restsSpentBy = (before: Profile, after: Profile) =>
+  after.day !== before.day && after.restedOn === after.day ? after.restsSpent : 0
+
+// Before today's first turn the streak is still alive if yesterday counted, or rest days cover the gap.
+const standingStreak = (p: Profile, now: number) => {
+  const today = dayKey(now)
+  const missed = missedSince(p, today)
+
+  return p.day === today || (missed >= 0 && missed <= p.rests) ? p.streak : 0
+}
 
 // Three quests a day, the same in every session: picked from the date.
 const questsOf = (day: string): Quest[] => {
@@ -323,6 +349,9 @@ const toProfile = (raw: unknown): Profile => {
     claimed: toStrings(r.claimed),
     chestDay: typeof r.chestDay === 'string' ? r.chestDay : '',
     chests: toNumber(r.chests),
+    rests: Math.min(MAX_RESTS, Math.max(0, toNumber(r.rests))),
+    restedOn: typeof r.restedOn === 'string' ? r.restedOn : '',
+    restsSpent: toNumber(r.restsSpent),
   }
 }
 
@@ -450,7 +479,9 @@ const settleTurn = (g: Game, now: number): Settled => {
 const viewOf = (g: Game, now: number) => {
   const { profile, live } = g
   const hasPending = !isEmptyGain(live.pending)
-  const shown = applyGain(hasPending ? rollDay(profile, now) : profile, live.pending)
+  // Rest days are spent by today's first saved work, so until then the stored count stands.
+  const settled = hasPending ? rollDay(profile, now) : profile
+  const shown = applyGain(settled, live.pending)
   const isToday = shown.day === dayKey(now)
   const { level, into, need } = levelOf(shown.xp)
   const today = isToday ? shown.today : EMPTY_COUNTS
@@ -481,6 +512,8 @@ const viewOf = (g: Game, now: number) => {
     quests,
     isChestReady: profile.chestDay !== dayKey(now),
     mood: live.mood,
+    rests: settled.rests,
+    restsSpentToday: settled.restedOn === dayKey(now) ? settled.restsSpent : 0,
   }
 }
 
@@ -532,6 +565,8 @@ const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null) => {
     `**Lv ${v.level} · ${v.title}** · ${v.into}/${v.need} XP · ${v.xp} XP in total`,
     '',
     `🔥 Streak: ${v.streak} days (best ${v.bestStreak}) · ⚡ Best combo: ${v.bestCombo} · Today: +${v.todayXp} XP`,
+    '',
+    `Rest days: ${v.rests} of ${MAX_RESTS} · claim all three quests in a day to bank one; a missed day spends one`,
     '',
     `Turns ${c.turns} · Edits ${c.edits} · Tests ${c.tests} · Commits ${c.commits} · Pushes ${c.pushes} · PRs ${c.prs} · Builds ${c.builds}`,
     '',
@@ -691,6 +726,13 @@ const announce = ($: EngineInterface, s: { levelUp: number; fresh: readonly stri
   }
 }
 
+// Said once, by the session whose write spent the rest days.
+const announceRest = async ($: EngineInterface, spent: number, streak: number) => {
+  if (spent > 0 && !(await read($, isHidden))) {
+    $.ui.toast(`${spent === 1 ? 'A rest day' : `${spent} rest days`} kept your ${streak}-day streak going.`)
+  }
+}
+
 // Several sessions share the store, so every write runs here one at a time: a versioned read,
 // the change, a write that lands only on that version, again on a conflict.
 let queue: Promise<unknown> = Promise.resolve()
@@ -736,11 +778,20 @@ const flush = ($: EngineInterface) =>
       return
     }
     const now = await $.clock.now()
-    await commitProfile(
+    const box = { spent: 0 }
+    const saved = await commitProfile(
       $,
-      p => applyGain(rollDay(p, now), taken),
-      saved => update($, game, g => ({ profile: saved, live: { ...g.live, pending: subtractGain(g.live.pending, taken) } })).then(() => undefined),
+      p => {
+        const rolled = rollDay(p, now)
+        box.spent = restsSpentBy(p, rolled)
+
+        return applyGain(rolled, taken)
+      },
+      kept => update($, game, g => ({ profile: kept, live: { ...g.live, pending: subtractGain(g.live.pending, taken) } })).then(() => undefined),
     )
+    if (saved !== null) {
+      await announceRest($, box.spent, saved.streak)
+    }
   })
 
 const settle = async ($: EngineInterface, step: (g: Game) => Settled) => {
@@ -764,20 +815,23 @@ const placeRecap = async ($: EngineInterface, key: string, recap: { xp: number; 
   await $.ui.place({ id })
 }
 
-type Reward = { xp: number; badges: string[]; levelUp: number; chest: number }
+type Reward = { xp: number; badges: string[]; levelUp: number; chest: number; rest: number }
+type Won = Omit<Reward, 'levelUp'>
 
 // A quest or a chest is decided against the stored profile, so two sessions cannot both pay it.
-const rewardProfile = ($: EngineInterface, decide: (p: Profile, now: number) => { profile: Profile; xp: number; badges: string[]; chest: number } | null) =>
+const rewardProfile = ($: EngineInterface, decide: (p: Profile, now: number) => (Won & { profile: Profile }) | null) =>
   exclusive(async (): Promise<Reward | null> => {
     const now = await $.clock.now()
-    const box: { won?: { xp: number; badges: string[]; chest: number } } = {}
+    const box: { won?: Won; spent: number } = { spent: 0 }
     const pending = (await read($, game)).live.pending.xp
     const saved = await commitProfile($, p => {
-      const outcome = decide(rollDay(p, now), now)
+      const rolled = rollDay(p, now)
+      box.spent = restsSpentBy(p, rolled)
+      const outcome = decide(rolled, now)
       if (outcome === null) {
         return null
       }
-      box.won = { xp: outcome.xp, badges: outcome.badges, chest: outcome.chest }
+      box.won = { xp: outcome.xp, badges: outcome.badges, chest: outcome.chest, rest: outcome.rest }
 
       return outcome.profile
     })
@@ -789,6 +843,7 @@ const rewardProfile = ($: EngineInterface, decide: (p: Profile, now: number) => 
     const before = levelOf(saved.xp - box.won.xp + pending).level
     const after = levelOf(saved.xp + pending).level
     await update($, game, g => ({ ...g, profile: saved, live: { ...g.live, mood: 'cheer' as Mood, moodAt: now, activeAt: now } }))
+    await announceRest($, box.spent, saved.streak)
 
     return { ...box.won, levelUp: after > before ? after : 0 }
   })
@@ -816,12 +871,15 @@ const claimQuests = async ($: EngineInterface) => {
     const isAll = quests.every(quest => claimed.includes(quest.id))
     const badges = isAll && !p.badges.includes('quest-master') ? ['quest-master'] : []
     const xp = ready.reduce((sum, quest) => sum + quest.reward, 0) + badges.length * BADGE_XP
+    // All three in a day banks a rest day; this claim is the one that finished the set.
+    const rest = isAll && p.rests < MAX_RESTS ? 1 : 0
 
     return {
-      profile: { ...p, xp: p.xp + xp, todayXp: p.todayXp + xp, claimed, badges: [...p.badges, ...badges] },
+      profile: { ...p, xp: p.xp + xp, todayXp: p.todayXp + xp, claimed, badges: [...p.badges, ...badges], rests: p.rests + rest },
       xp,
       badges,
       chest: 0,
+      rest,
     }
   })
 
@@ -843,7 +901,7 @@ const openChest = ($: EngineInterface) =>
     }
     const xp = rollChest()
 
-    return { profile: { ...p, xp: p.xp + xp, todayXp: p.todayXp + xp, chestDay: day, chests: p.chests + 1 }, xp, badges: [], chest: xp }
+    return { profile: { ...p, xp: p.xp + xp, todayXp: p.todayXp + xp, chestDay: day, chests: p.chests + 1 }, xp, badges: [], chest: xp, rest: 0 }
   })
 
 // ---------------------------------------------------------------- leaderboard
@@ -1019,7 +1077,9 @@ const rewardNote = (won: Reward | null, nothing: string) => {
   }
   const extras = won.badges.length > 0 ? ` · new badge: ${won.badges.map(badgeName).join(', ')}` : ''
 
-  return `+${won.xp} XP${extras}${won.levelUp > 0 ? ` · level ${won.levelUp}!` : ''}`
+  const rest = won.rest > 0 ? ' · a rest day banked' : ''
+
+  return `+${won.xp} XP${extras}${rest}${won.levelUp > 0 ? ` · level ${won.levelUp}!` : ''}`
 }
 
 const celebrateReward = async ($: EngineInterface, won: Reward | null, key: string) => {
@@ -1059,6 +1119,19 @@ const doChest = async ($: EngineInterface) => {
   await celebrateReward($, won, 'chest')
 
   return won
+}
+
+// One line under the quests: what the rest days did today, or what they are for.
+const restLineOf = (v: View) => {
+  if (v.restsSpentToday > 0) {
+    const spent = v.restsSpentToday === 1 ? 'A rest day' : `${v.restsSpentToday} rest days`
+
+    return `${spent} kept your streak · ${v.rests} of ${MAX_RESTS} left`
+  }
+
+  return v.rests > 0
+    ? `Rest days ${v.rests} of ${MAX_RESTS}: a missed day will not break the streak`
+    : 'Claim all three to bank a rest day for a missed one'
 }
 
 const copyCard = async ($: EngineInterface, surface?: RenderSurface) => {
@@ -1337,7 +1410,11 @@ export const register: Register = on => {
             </Box>
           ))}
           <Box flexDirection="row" alignItems="center" gap={1}>
-            <Box flexGrow={1} />
+            <Box flexGrow={1}>
+              <Text dimColor wrap="truncate-end">
+                {restLineOf(v)}
+              </Text>
+            </Box>
             <Button key="copy-card" label="Copy today’s card" onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
           </Box>
         </Box>

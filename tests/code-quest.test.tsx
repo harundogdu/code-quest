@@ -29,12 +29,16 @@ const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 type Sent = { url: string; method: string; body: string; auth: string }
 
 // Hooks of the test's own stand for the engine beneath the mod; `sent` records every network call.
-const engine = (on: On, placed: string[] = [], sent: Sent[] = []) => {
+const engine = (on: On, placed: string[] = [], sent: Sent[] = [], toasts: string[] = []) => {
   on('command.register', () => ({ value: { command: 'quest' } }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
-  on('ui.toast', () => ({ value: undefined }))
+  on('ui.toast', (_, e) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
   on('ui.log', () => ({ value: undefined }))
   on('ui.place', (_, e) => {
     placed.push(e.id)
@@ -294,6 +298,8 @@ test('finished quests are claimed once from the band, and the daily chest opens 
 
   const after = await $.command.run(typed(''))
   expect(after.text).toContain('- 🏆 Quest master')
+  // All three in a day banks a rest day.
+  expect(after.text).toContain('Rest days: 1 of 2')
   const xp = Number(/(\d+) XP in total/.exec(after.text ?? '')?.[1])
   expect(xp).toBeGreaterThan(1000 + 25)
 
@@ -573,4 +579,105 @@ test('the badge wall shows what was earned, the three closest, and a count of th
   expect(drawn).toContain('+9')
   expect(drawn).not.toContain('Quest master')
   await wall.unmount()
+})
+
+test('a missed day spends a banked rest day and the streak goes on, said once', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, [], [], toasts)
+  // Last worked on the 6th; the 7th was missed.
+  mock.store(on, { profile: { xp: 300, day: '2026-12-06', streak: 4, bestStreak: 4, rests: 1, badges: ['first-step'] } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const before = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await before.find({ type: 'Text', text: /4-day streak/ })).toBeDefined()
+  await before.unmount()
+  // Nothing is spent until today's work is saved.
+  expect((await $.command.run(typed(''))).text).toContain('Rest days: 1 of 2')
+
+  for (const turnId of ['t1', 't2']) {
+    await $.turn.start({ text: 'go', turnId })
+    await $.turn.complete(answered(turnId))
+  }
+  expect(toasts.filter(text => /rest day/.test(text))).toEqual(['A rest day kept your 5-day streak going.'])
+
+  const summary = await $.command.run(typed('quests'))
+  expect(summary.text).toContain('Streak: 5 days')
+  expect(summary.text).toContain('Rest days: 0 of 2')
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: /^A rest day kept your streak · 0 of 2 left$/ })).toBeDefined()
+  await band.unmount()
+})
+
+test('a gap longer than the rest days starts the streak again and keeps them', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, [], [], toasts)
+  // The 5th, 6th and 7th were missed, and only two rest days are banked.
+  mock.store(on, { profile: { xp: 300, day: '2026-12-04', streak: 9, bestStreak: 9, rests: 2 } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const before = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await before.find({ type: 'Text', text: /streak/ })).toBeUndefined()
+  await before.unmount()
+
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  expect(toasts.filter(text => /rest day/.test(text))).toEqual([])
+  const summary = await $.command.run(typed(''))
+  expect(summary.text).toContain('Streak: 1 days (best 9)')
+  expect(summary.text).toContain('Rest days: 2 of 2')
+})
+
+test('claiming all three banks one rest day, never more than two', async ($, on) => {
+  engine(on)
+  const full = { turns: 99, tools: 99, edits: 99, tests: 99, commits: 99, pushes: 99, prs: 99, builds: 99 }
+  mock.store(on, {
+    profile: { xp: 1000, day: '2026-12-08', todayXp: 999, streak: 3, bestStreak: 3, counts: full, today: full, todayCombo: 99, rests: 2 },
+  })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const claimed = await $.command.run(typed('claim'))
+  expect(claimed.text).not.toContain('rest day banked')
+  const summary = await $.command.run(typed(''))
+  expect(summary.text).toContain('Rest days: 2 of 2')
+})
+
+test('a weekend spends two rest days and says it once', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, [], [], toasts)
+  // Worked on Friday the 4th; Saturday and Sunday were missed.
+  mock.store(on, { profile: { xp: 300, day: '2026-12-04', streak: 5, bestStreak: 5, rests: 2 } })
+  mock.clock(on, { now: new Date(2026, 11, 7, 10, 0).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'monday', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  expect(toasts.filter(text => /rest day/.test(text))).toEqual(['2 rest days kept your 6-day streak going.'])
+  expect((await $.command.run(typed(''))).text).toContain('Rest days: 0 of 2')
+})
+
+test('a gap across New Year counts its days right', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, [], [], toasts)
+  // Worked on the 31st; the 1st was missed.
+  mock.store(on, { profile: { xp: 400, day: '2026-12-31', streak: 3, bestStreak: 6, rests: 1 } })
+  mock.clock(on, { now: new Date(2027, 0, 2, 10, 0).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'new year', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  expect(toasts.filter(text => /rest day/.test(text))).toEqual(['A rest day kept your 4-day streak going.'])
+})
+
+test('the claim that finishes all three says it banked a rest day', async ($, on) => {
+  engine(on)
+  const full = { turns: 99, tools: 99, edits: 99, tests: 99, commits: 99, pushes: 99, prs: 99, builds: 99 }
+  mock.store(on, { profile: { xp: 1000, day: '2026-12-08', todayXp: 999, streak: 3, bestStreak: 3, counts: full, today: full, todayCombo: 99 } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect((await $.command.run(typed('claim'))).text).toContain('a rest day banked')
+  expect((await $.command.run(typed(''))).text).toContain('Rest days: 1 of 2')
 })

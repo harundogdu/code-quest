@@ -23,6 +23,11 @@ export type Profile = {
   claimed: string[]
   chestDay: string
   chests: number
+  // Rest days banked by claiming all three quests in a day, at most two; a missed day spends one.
+  rests: number
+  // The day the streak last spent rest days, and how many it spent.
+  restedOn: string
+  restsSpent: number
 }
 
 export type Gain = { xp: number; counts: Partial<Counts>; badges: string[]; bestCombo: number }

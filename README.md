@@ -60,6 +60,9 @@ Then run `/reload-plugins` in an open session, or start a new one.
   - `/quest room` gives you a picker for the wall, desk, computer, light, drink, plant and pet.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
 - **Daily quests.** Three a day. Claim their XP from the band once they are done.
+- **Rest days.** Claim all three quests in a day to bank a rest day, up to two. When you miss a day, a banked rest
+  day covers it and your streak goes on. A gap longer than your rest days starts the streak again, and you keep the
+  rest days for the next one.
 - **Today's card.** "Copy today's card" in the quests panel, or `/quest card`, gives you a few lines to paste into a
   chat: level, streak, badges, today's XP and counts, and the sky. It holds no nickname, file or repository name.
 - **Badges.** Fifteen of them, from your first green test to a ten-day streak. The wall shows the ones you earned
