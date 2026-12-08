@@ -2,8 +2,9 @@
 
 A cozy little room above your Claude Code prompt. You earn XP for the work you already do: turns, edits, green
 tests, commits, pushes, PRs and builds. Your companion grows as you level up. There are daily quests, rest days that
-carry your streak over a missed day, a badge wall, a daily chest, and a sky outside the window that everyone shares.
-A leaderboard is there if you want to compare with friends.
+carry your streak over a missed day, a badge wall, a daily chest with keepsakes to collect, and a sky outside the
+window that everyone shares. While Claude runs agents, you can watch them at work under the room. A leaderboard is
+there if you want to compare with friends.
 
 ![Four Code Quest rooms at different hours and levels](docs/preview.png)
 
@@ -61,7 +62,8 @@ what the new one saved.
 - **Decorating.**
   - `/quest room` gives you a picker for the wall, desk, computer, light, drink, plant and pet.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
-- **Daily quests.** Three a day, the same three for everyone. Claim their XP from the band once they are done.
+- **Daily quests.** Three a day, the same three for everyone. Once any are done, one button in the quests panel
+  claims them all.
 - **Rest days.** Claim all three quests in a day to bank a rest day, up to two. When you miss a day, a banked rest
   day covers it and your streak goes on. A gap longer than your rest days starts the streak again, and you keep the
   rest days for the next one.
@@ -72,6 +74,13 @@ what the new one saved.
 
   ![The badge wall: three earned medals, three in progress and nine more to go](docs/badges.png)
 - **Daily chest.** Open it once a day for a handful of bonus XP.
+- **Keepsakes.** The chest may also hold a keepsake, and your first one always does. There are ten to collect, from
+  a rubber duck to a dragon egg, in three rarities: common, rare and legendary. The newest three stand on the shelf
+  in your room, and the badges panel shows the whole collection.
+- **Agents at work.** While Claude runs subagents or teammates, a strip under the room lists each one: its type,
+  its latest progress line and how many minutes it has been at work, with a count of the finished ones. A little
+  helper bot stands on the desk for each, up to three. The strip goes away when they are done. Agents started by a
+  workflow are not listed, because Claude Code does not report them to plugins.
 
 ## How XP works
 
@@ -128,7 +137,68 @@ the code calls, and the manifest declares it. `/quest leave` deletes your row fr
 
 ## Developing
 
+Code Quest is a Claude Code plugin: one hooks module the engine loads as it is. There is no build step and no
+dependency to install.
+
+| Path | What is in it |
+| --- | --- |
+| `hooks/register.tsx` | The hooks: XP rules, quests, rest days, the chest, the agent strip, the leaderboard client and the band |
+| `hooks/art.ts` | Every drawing as plain SVG text: the room, the sky, the companion, badges, keepsakes and the chest |
+| `types/index.d.ts` | The values the plugin keeps in session state, and their shapes |
+| `tests/code-quest.test.tsx` | Tests that run the hooks against a mock engine |
+| `.claude-plugin/` | The manifest, the marketplace entry and the icon |
+
+The leaderboard server is not in this repository.
+
+### Run your copy
+
+1. Fork the repository and clone your fork.
+2. Turn off the installed copy, so only one band draws:
+
+   ```
+   claude plugin disable code-quest
+   ```
+
+3. Start Claude Code with your clone:
+
+   ```
+   claude --plugin-dir /path/to/code-quest
+   ```
+
+   `claude plugin enable code-quest` brings the installed copy back when you are done.
+
+4. After an edit, run `/reload-plugins` to see it.
+
+### Check your change
+
 ```
 claude plugin validate .
 claude plugin test .
+npx -p typescript tsc -p .
 ```
+
+`tsc` needs the API types that Claude Code writes to `.claude-plugin/types/` when it loads your clone, so run step 3
+above once first.
+
+To look at a drawing on its own, write it to a file and open it in a browser (Node 22.18 or later):
+
+```
+node -e "import('./hooks/art.ts').then(art => require('fs').writeFileSync('chest.svg', art.chestSvg(30, 'egg')))"
+```
+
+### Ground rules
+
+- **Watch, don't steer.** The plugin draws, counts and shows toasts. It never changes what Claude reads, writes or
+  runs, and every hook returns what the engine answered.
+- **Privacy stays as promised.** Nothing leaves the machine except the four leaderboard fields, and only after
+  `/quest join`. A change that sends anything else will not be merged.
+- **New saved values get their own store key.** An older version still running in another session rewrites the
+  profile and drops fields it does not know.
+- **Interface text** is English, short and in sentence case.
+- **Every behaviour change comes with a test.**
+
+### Pull requests
+
+For anything bigger than a fix, open an issue first, so we can agree on it before you build it. Keep one change to a
+pull request. For anything visual, add a screenshot, from the terminal and from VS Code or the desktop app if you
+can.
