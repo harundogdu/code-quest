@@ -29,7 +29,7 @@ import {
   visitorOf,
 } from './art'
 import type { Nook, Rarity, SkyEvent, Slot, Visit } from './art'
-import type { Board, BoardRow, Counts, Crew, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
+import type { Board, BoardRow, Counts, Crew, Decor, Game, Gain, Live, Look, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
 
 // ---------------------------------------------------------------- rules
 
@@ -187,6 +187,7 @@ const game = atom({ plugin: 'code-quest', key: 'game' } as const, EMPTY_GAME, { 
 const word = atom({ plugin: 'code-quest', key: 'word' } as const, '')
 const isHidden = atom({ plugin: 'code-quest', key: 'isHidden' } as const, false)
 const tab = atom({ plugin: 'code-quest', key: 'tab' } as const, 'none' as Tab)
+const look = atom({ plugin: 'code-quest', key: 'look' } as const, 'picture' as Look)
 const chestWin = atom({ plugin: 'code-quest', key: 'chestWin' } as const, 0)
 const chestFind = atom({ plugin: 'code-quest', key: 'chestFind' } as const, '')
 const isChestFresh = atom({ plugin: 'code-quest', key: 'isChestFresh' } as const, false)
@@ -1259,6 +1260,21 @@ const showTab = async ($: EngineInterface, next: Tab) => {
   }
 }
 
+// The picture or the summary, kept for every session: the band opens the way it was left.
+const LOOK_KEY = 'look'
+const toLook = (raw: unknown): Look => (raw === 'summary' ? 'summary' : 'picture')
+
+const loadLook = async ($: EngineInterface) => {
+  const stored = toLook(await $.store.get(LOOK_KEY))
+  await update($, look, () => stored)
+}
+
+const flipLook = async ($: EngineInterface) => {
+  const target: Look = (await read($, look)) === 'picture' ? 'summary' : 'picture'
+  await update($, look, () => target)
+  await $.store.set(LOOK_KEY, target)
+}
+
 // ---------------------------------------------------------------- the room
 
 const DECOR_KEY = 'decor'
@@ -1399,6 +1415,9 @@ const leaveVisit = async ($: EngineInterface) => {
 // The room is drawn afresh only when something in it changed, or every few minutes: a drawing
 // that is handed over unchanged keeps running, and a fresh one starts where the old one was.
 let sceneCache = { key: '', source: '', madeAt: 0 }
+// The scene's own size in its markup, and the size claimed when the picture spans the band.
+const SCENE_SIZE = 'viewBox="0 0 400 96" width="400" height="96"'
+const WIDE_SIZE = 'viewBox="0 0 400 96" width="2000" height="480"'
 const sceneOf = (input: Nook) => {
   const { now, ...rest } = input
   const key = JSON.stringify(rest)
@@ -1479,6 +1498,7 @@ export const register: Register = on => {
       await refreshProfile($)
       await loadSeat($)
       await loadDecor($)
+      await loadLook($)
       await loadFinds($)
       await loadSightings($)
       const startedAt = await $.clock.now()
@@ -1919,11 +1939,53 @@ export const register: Register = on => {
     ]
       .filter(part => part !== '')
       .join(' · ')
+    // The way between the picture and the summary, on the row of tabs; the terminal has no picture to go back to.
+    const view = (await read($, look)) === 'summary' || !hasArt ? 'summary' : 'picture'
+    const flip = hasArt ? (
+      <Button
+        key="view-toggle"
+        label={view === 'picture' ? 'Summary' : 'Picture'}
+        dimColor
+        onPress={guarded($, () => flipLook($))}
+      />
+    ) : null
+    const tabs = [
+      <Button
+        key="tab-quests"
+        label={ready.length > 0 ? `Quests ${doneCount}/3 ●` : `Quests ${doneCount}/3`}
+        variant={ready.length > 0 || open === 'quests' ? 'primary' : undefined}
+        dimColor={open !== 'quests' && ready.length === 0}
+        onPress={guarded($, () => showTab($, 'quests'))}
+      />,
+      <Button
+        key="tab-badges"
+        label={`Badges ${owned}/${BADGES.length}`}
+        variant={open === 'badges' ? 'primary' : undefined}
+        dimColor={open !== 'badges'}
+        onPress={guarded($, () => showTab($, 'badges'))}
+      />,
+      <Button
+        key="tab-room"
+        label="Room"
+        variant={open === 'room' ? 'primary' : undefined}
+        dimColor={open !== 'room'}
+        onPress={guarded($, () => showTab($, 'room'))}
+      />,
+      <Button
+        key="tab-ranks"
+        label="Ranks"
+        variant={open === 'ranks' ? 'primary' : undefined}
+        dimColor={open !== 'ranks'}
+        onPress={guarded($, () => showTab($, 'ranks'))}
+      />,
+      v.isChestReady ? <Button key="chest" variant="primary" label="Open chest" onPress={guarded($, () => doChest($))} /> : null,
+      flip,
+    ]
     const status = (
       <Box flexDirection="column" flexGrow={1} minWidth={30}>
         <Box flexDirection="row" alignItems="center" gap={1}>
           <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
-          {/* Beside the room the column is narrow: today's sight wins over the title, and both cut short. */}
+          {/* Today's sight wins over the title, and both cut short. */}
           {isRoomy || hasArt ? (
             <Box flexGrow={1} flexShrink={1}>
               {hasArt && skyLine !== '' ? (
@@ -1949,35 +2011,7 @@ export const register: Register = on => {
           color={hasArt ? '#E09F4B' : 'warning'}
         />
         <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
-          <Button
-            key="tab-quests"
-            label={ready.length > 0 ? `Quests ${doneCount}/3 ●` : `Quests ${doneCount}/3`}
-            variant={ready.length > 0 || open === 'quests' ? 'primary' : undefined}
-            dimColor={open !== 'quests' && ready.length === 0}
-            onPress={guarded($, () => showTab($, 'quests'))}
-          />
-          <Button
-            key="tab-badges"
-            label={`Badges ${owned}/${BADGES.length}`}
-            variant={open === 'badges' ? 'primary' : undefined}
-            dimColor={open !== 'badges'}
-            onPress={guarded($, () => showTab($, 'badges'))}
-          />
-          <Button
-            key="tab-room"
-            label="Room"
-            variant={open === 'room' ? 'primary' : undefined}
-            dimColor={open !== 'room'}
-            onPress={guarded($, () => showTab($, 'room'))}
-          />
-          <Button
-            key="tab-ranks"
-            label="Ranks"
-            variant={open === 'ranks' ? 'primary' : undefined}
-            dimColor={open !== 'ranks'}
-            onPress={guarded($, () => showTab($, 'ranks'))}
-          />
-          {v.isChestReady && <Button key="chest" variant="primary" label="Open chest" onPress={guarded($, () => doChest($))} />}
+          {tabs}
         </Box>
       </Box>
     )
@@ -2014,12 +2048,35 @@ export const register: Register = on => {
         </Box>
       )
 
+    // The picture spans the band: the markup claims more width than any slot, and the height follows.
+    const top =
+      view === 'picture' ? (
+        <Box flexDirection="column">
+          {art(
+            scene.replace(SCENE_SIZE, WIDE_SIZE),
+            guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${stage.name} companion's room`,
+          )}
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
+            <Text color="#E09F4B">{`${v.into}/${v.need} to Lv ${v.level + 1}`}</Text>
+            <Box flexGrow={1} flexShrink={1}>
+              <Text color={skyLine === '' ? undefined : '#8FB4D8'} dimColor={skyLine === ''} wrap="truncate-end">
+                {skyLine === '' ? `${v.title} · ${stage.name}` : skyLine}
+              </Text>
+            </Box>
+            {pace !== '' && <Text dimColor>{pace}</Text>}
+          </Box>
+          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+            {tabs}
+          </Box>
+        </Box>
+      ) : (
+        status
+      )
+
     return (
       <Box flexDirection="column">
-        <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
-          {art(scene, guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${stage.name} companion's room`, 300, 72)}
-          {status}
-        </Box>
+        {top}
         {crewStrip}
         {said !== '' && <Text color="#E7B76B">{said}</Text>}
         {panel !== null && hasArt ? (

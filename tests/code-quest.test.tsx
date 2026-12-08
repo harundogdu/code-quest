@@ -959,3 +959,30 @@ test('the band names the visitor on a quiet day and draws it on the sill', async
   expect(String((await band.find({ type: 'Svg' }))?.props.source)).toMatch(/class="(visitor|creep|hover)"/)
   await band.unmount()
 })
+
+test('the band opens the way it was left: the summary or the picture, and the terminal has no picture', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1 }, look: 'summary' })
+  mock.clock(on, { now: new Date(2026, 11, 8, 10, 0).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const summary = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await summary.find({ type: 'Svg' })).toBeUndefined()
+  expect((await summary.find({ type: 'Button', key: 'view-toggle' }))?.props.label).toBe('Picture')
+  await summary.press({ key: 'view-toggle' })
+  await summary.unmount()
+
+  // A new session reads the choice back from the store: had the press not saved it, this would be the summary again.
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+
+  const picture = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(String((await picture.find({ type: 'Svg' }))?.props.source)).toContain('width="2000" height="480"')
+  expect((await picture.find({ type: 'Button', key: 'view-toggle' }))?.props.label).toBe('Summary')
+  await picture.unmount()
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await terminal.find({ type: 'Text', text: /^Lv 3$/ })).toBeDefined()
+  expect(await terminal.find({ type: 'Button', key: 'view-toggle' })).toBeUndefined()
+  await terminal.unmount()
+})

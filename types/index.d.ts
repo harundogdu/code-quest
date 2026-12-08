@@ -52,6 +52,9 @@ export type Recap = { xp: number; levelUp: number; badges: string[]; chest: numb
 
 export type Tab = 'none' | 'quests' | 'badges' | 'ranks' | 'chest' | 'room'
 
+/** How the band shows itself beside the editor: the room picture, or the level and tabs alone. */
+export type Look = 'picture' | 'summary'
+
 export type Period = 'week' | 'all'
 
 export type BoardRow = { rank: number; name: string; level: number; xp: number; streak: number; badges: number }
@@ -74,6 +77,7 @@ declare module 'claude-code' {
       word: string
       isHidden: boolean
       tab: Tab
+      look: Look
       chestWin: number
       chestFind: string
       isChestFresh: boolean
