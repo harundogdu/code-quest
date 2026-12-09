@@ -1,6 +1,6 @@
 {
   "name": "code-quest",
-  "version": "0.15.0",
+  "version": "0.15.1",
   "description": "Code Quest: levels, daily quests, a badge wall, an animated companion, a daily chest with keepsakes, a strip that shows the agents at work and an opt-in global leaderboard for your Claude Code sessions.",
   "author": { "name": "harundogdu" },
   "license": "MIT",

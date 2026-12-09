@@ -1371,6 +1371,9 @@ test('the XP bar is a still picture of its size, the theme colours are hex, and 
   // The number is also the one in .claude-plugin/plugin.json, which a test cannot read: bump them together.
   expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/)
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  // On the Room tab the row's end holds Customize; any other tab shows the version there.
+  expect(await band.find({ type: 'Text', text: `code-quest v${VERSION}` })).toBeUndefined()
+  await band.press({ key: 'tab-quests' })
   expect(await band.find({ type: 'Text', text: `code-quest v${VERSION}` })).toBeDefined()
   await band.unmount()
 })
@@ -1580,16 +1583,17 @@ test('Customize folds the part and choice rows away, keeps every key and label, 
   const keys = async () => (await band.findAll({ type: 'Button' })).map(button => String(button.key))
   const labelOf = async (key: string) => (await band.find({ type: 'Button', key }))?.props.label
 
-  // Closed: the room, then one row.
+  // Closed: Customize at the tab row's end and nothing under the room, so the band stays short.
   expect(await labelOf('customize')).toBe('Customize')
   expect((await band.find({ type: 'Button', key: 'customize' }))?.props.dimColor).toBe(true)
-  expect(await labelOf('copy-room')).toBe('Copy room code')
-  expect(await labelOf('visit-open')).toBe('Visit a friend')
+  expect(await labelOf('copy-room')).toBeUndefined()
   expect((await keys()).filter(key => key.startsWith('decor-'))).toEqual([])
 
   await band.press({ key: 'customize' })
   expect(await labelOf('customize')).toBe('Done')
+  expect((await band.find({ type: 'Button', key: 'customize' }))?.props.dimColor).toBe(false)
   expect(await labelOf('copy-room')).toBe('Copy room code')
+  expect(await labelOf('visit-open')).toBe('Visit a friend')
   const glyphs = ['🎨 Wall', '🪵 Desk', '💻 Computer', '💡 Light', '☕ Drink', '🌱 Plant', '🐾 Pet']
   for (const [i, slot] of DECOR.entries()) {
     expect(await labelOf(`decor-part-${slot.slot}`)).toBe(glyphs[i])
@@ -1603,14 +1607,14 @@ test('Customize folds the part and choice rows away, keeps every key and label, 
   expect(await labelOf('decor-computer-monitor')).toBe('Monitor · Lv 4')
   expect(await labelOf('decor-computer-laptop')).toBe('✓ Laptop')
 
-  // Done folds it again, and the visit field opens either way.
-  await band.press({ key: 'customize' })
-  expect(await labelOf('customize')).toBe('Customize')
-  expect((await keys()).filter(key => key.startsWith('decor-'))).toEqual([])
+  // The visit field takes the choices' place, and Done folds it all again.
   await band.press({ key: 'visit-open' })
   expect(await band.find({ type: 'Input', key: 'visit-code' })).toBeDefined()
   expect(await labelOf('visit-open')).toBe('Cancel visit')
   await band.press({ key: 'visit-open' })
+  await band.press({ key: 'customize' })
+  expect(await labelOf('customize')).toBe('Customize')
+  expect((await keys()).filter(key => key.startsWith('decor-') || key === 'copy-room')).toEqual([])
 
   // It is a session choice: nothing about it reaches the store, and a new session starts folded.
   expect(written.filter(entry => /customiz/i.test(entry))).toEqual([])

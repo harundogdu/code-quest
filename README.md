@@ -88,13 +88,13 @@ what the new one saved.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - The Room tab in the Full band shows the room and one row under it: Customize, Copy room code and Visit a friend.
-    Customize opens the parts (wall, desk, computer, light, drink, plant and pet) and, under them, the choices for
-    the open part; the worn one has a check. A locked choice shows the level it opens at. The button reads Done
-    while it is open, and the row folds again at the start of the next session.
+  - In the Full band, Customize sits at the end of the tab row while the Room tab is open. It opens the parts (wall,
+    desk, computer, light, drink, plant and pet), the choices for the open part (the worn one has a check, a locked
+    one shows the level it opens at) and the Copy room code and Visit a friend buttons. The button reads Done while
+    it is open, and it folds again at the start of the next session.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
-- **Visiting friends.** "Copy room code" in the Room tab, or `/quest room code`, gives you a short code like
-  `cq1320300020iep`. A friend presses "Visit a friend" in their Room tab and pastes it, or runs
+- **Visiting friends.** "Copy room code" under Customize, or `/quest room code`, gives you a short code like
+  `cq1320300020iep`. A friend presses "Visit a friend" under Customize and pastes it, or runs
   `/quest visit <code>`, and sees your room in their band until they press Back home or send their next prompt.
   Nothing of theirs is changed or saved.
 - **Daily quests.** Three a day, the same three for everyone. Once any are done, one button in the quests panel

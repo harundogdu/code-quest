@@ -1691,6 +1691,8 @@ type BandInput = {
   slot: RenderElement | null
   stage: Stage
   state: AgentState
+  /** The Room tab's Customize button, carried at the tab row's end so the room needs no row of its own. */
+  tabEnd: RenderElement | null
   v: View
 }
 
@@ -1865,7 +1867,8 @@ const tabsRow = (ui: Ui, b: BandInput) => (
       <ui.Button key={`tab-${id}`} label={label} dimColor={b.open !== id} onPress={b.acts.tab(id)} />
     ))}
     <ui.Box flexGrow={1} />
-    {b.columns >= ROOMY_COLUMNS && (
+    {b.tabEnd}
+    {b.columns >= ROOMY_COLUMNS && b.tabEnd === null && (
       <ui.Text mono dimColor>
         {`code-quest v${VERSION}`}
       </ui.Text>
@@ -2209,6 +2212,7 @@ export const register: Register = on => {
     })
 
     // The band has little height in an editor, so every panel is a handful of one-line rows.
+    const isCustomOpen = await read($, isCustomizing)
     let panel: RenderElement | null = null
     if (open === 'quests') {
       panel = (
@@ -2377,38 +2381,25 @@ export const register: Register = on => {
           </Box>
         )
     } else if (open === 'room') {
-      // The room, then one row: Customize, the room code and a visit. Customize opens one part of the room at a time,
-      // as buttons: the parts on top, that part's choices under them. A locked choice stays dim and, pressed, says the
-      // level it opens at. The friend's code field opens on request, whether or not Customize is open.
+      // Customize sits at the end of the tab row, so a closed room panel takes no row: the desktop app gives the band a
+      // short window and scrolls it to the bottom, which pushed the header out of sight. Open, it shows one part of the
+      // room at a time as buttons, that part's choices under them, then the room code and a visit. A locked choice stays
+      // dim and, pressed, says the level it opens at.
       const held = await read($, decorSlot)
       const entry = DECOR.find(item => item.slot === held) ?? DECOR[0]
       const isAsking = await read($, isVisitOpen)
-      const isOpen = await read($, isCustomizing)
-      panel = (
+      panel = !isCustomOpen ? null : (
         <Box flexDirection="column" rowGap="sm">
           <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-            <Button key="customize" label={isOpen ? 'Done' : 'Customize'} dimColor onPress={guarded($, () => update($, isCustomizing, was => !was))} />
-            <Box flexGrow={1} />
-            <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
-            <Button
-              key="visit-open"
-              label={isAsking ? 'Cancel visit' : 'Visit a friend'}
-              dimColor
-              onPress={guarded($, () => update($, isVisitOpen, was => !was))}
-            />
+            {DECOR.map(item => (
+              <Button
+                key={`decor-part-${item.slot}`}
+                label={`${THEME.part[item.slot]} ${item.label}`}
+                dimColor={item.slot !== entry?.slot}
+                onPress={guarded($, () => update($, decorSlot, () => item.slot))}
+              />
+            ))}
           </Box>
-          {isOpen && (
-            <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-              {DECOR.map(item => (
-                <Button
-                  key={`decor-part-${item.slot}`}
-                  label={`${THEME.part[item.slot]} ${item.label}`}
-                  dimColor={item.slot !== entry?.slot}
-                  onPress={guarded($, () => update($, decorSlot, () => item.slot))}
-                />
-              ))}
-            </Box>
-          )}
           {isAsking ? (
             <Input
               key="visit-code"
@@ -2424,7 +2415,6 @@ export const register: Register = on => {
               }
             />
           ) : (
-            isOpen &&
             entry !== undefined && (
               <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
                 {entry.options.map(option => {
@@ -2443,6 +2433,15 @@ export const register: Register = on => {
               </Box>
             )
           )}
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
+            <Button
+              key="visit-open"
+              label={isAsking ? 'Cancel visit' : 'Visit a friend'}
+              dimColor
+              onPress={guarded($, () => update($, isVisitOpen, was => !was))}
+            />
+          </Box>
         </Box>
       )
     } else if (open === 'chest' && !v.isChestReady) {
@@ -2524,6 +2523,15 @@ export const register: Register = on => {
       slot: actionSlot(ui, { acts, mode, open, ready, v }, guest !== null),
       stage,
       state,
+      tabEnd:
+        mode === 'full' && open === 'room' && guest === null ? (
+          <Button
+            key="customize"
+            label={isCustomOpen ? 'Done' : 'Customize'}
+            dimColor={!isCustomOpen}
+            onPress={guarded($, () => update($, isCustomizing, was => !was))}
+          />
+        ) : null,
       v,
     }
 
