@@ -612,6 +612,9 @@ test('the badge wall shows what was earned, the three closest, and a count of th
   // How far along each of the closest is, on the wall itself.
   expect(drawn).toContain('20/50')
   expect(drawn).not.toContain('Next: ')
+  // VS Code may show the first frame and stop there: a medal that fades in from nothing would stay invisible.
+  expect(drawn).toContain('@keyframes in{from{transform:scale(.8)}}')
+  expect(drawn).not.toMatch(/\.m\{[^}]*both/)
   await wall.unmount()
 })
 
@@ -992,6 +995,8 @@ test('the band opens the way it was left: the summary or the picture, and the te
   const strip = await picture.find({ type: 'Svg' })
   expect(strip?.props.height).toBe(112)
   expect(String(strip?.props.source)).toContain('viewBox="-400 0 1200 96" width="1400" height="112" preserveAspectRatio="xMidYMid slice"')
+  // The face on now is drawn at rest too, so a held frame never shows a faceless companion.
+  expect(String(strip?.props.source)).toMatch(/\.f-idle\{opacity:1;/)
   // An open tab takes the strip's place, and closing it brings the room back.
   await picture.press({ key: 'tab-quests' })
   expect(await picture.find({ type: 'Svg' })).toBeUndefined()

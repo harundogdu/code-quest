@@ -661,7 +661,7 @@ const cardOf = (v: View, sky: SkyEvent | null, found: number) => {
 // ---------------------------------------------------------------- drawings
 
 // Nine medals of 64 a row stay under the 600 px an editor's panel holds.
-const GALLERY_COLUMNS = 9
+const GALLERY_COLUMNS = 10
 const GALLERY_NEXT = 3
 const CELL_W = 64
 const CELL_H = 72
@@ -725,11 +725,13 @@ const gallerySvg = (v: View) => {
         text(mx, my + 4.5, 12, 800, '#8B8794', `+${rest}`) +
         text(mx, my + 34, 9, 600, '#8B8794', 'more')
       : ''
+  // The medals must be whole with no animation running: VS Code may paint the first frame and stop, so the
+  // entrance only scales, it never fades in from nothing.
   const source =
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${columns * CELL_W} ${rows * CELL_H}" width="${columns * CELL_W}" height="${rows * CELL_H}">` +
     '<style>' +
-    '.m{transform-box:fill-box;transform-origin:center;animation:in .5s cubic-bezier(.3,1.6,.5,1) both}' +
-    '@keyframes in{from{opacity:0;transform:scale(.4)}}' +
+    '.m{transform-box:fill-box;transform-origin:center;animation:in .5s cubic-bezier(.3,1.6,.5,1)}' +
+    '@keyframes in{from{transform:scale(.8)}}' +
     '.shine{animation:sweep 6s ease-in-out infinite}' +
     '@keyframes sweep{0%,80%{transform:translateX(0)}100%{transform:translateX(56px)}}' +
     MOTION_OFF +

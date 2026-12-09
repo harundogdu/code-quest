@@ -84,7 +84,7 @@ export const celebrationSvg = (label: string) => {
     '.spark{animation:twinkle 2.4s ease-in-out infinite}' +
     '.s2{animation-delay:.6s}.s3{animation-delay:1.2s}.s4{animation-delay:1.8s}' +
     '.pop{transform-origin:32px 32px;animation:pop .7s cubic-bezier(.3,1.6,.5,1) both}' +
-    '@keyframes pop{from{transform:scale(.2);opacity:0}}' +
+    '@keyframes pop{from{transform:scale(.2)}}' +
     '@keyframes spin{to{transform:rotate(360deg)}}' +
     '@keyframes twinkle{0%,100%{opacity:.25}50%{opacity:1}}' +
     MOTION_OFF +
@@ -135,7 +135,7 @@ export const chestSvg = (xp: number, find?: Find) => {
     '100%{opacity:0;transform:translate(var(--dx),calc(var(--dy) + 10px))}}' +
     '.prize{transform-origin:80px 40px;animation:pop .6s 1s cubic-bezier(.3,1.7,.5,1) both}' +
     '.found{transform-origin:80px 40px;animation:pop .7s 1.3s cubic-bezier(.3,1.7,.5,1) both}' +
-    '@keyframes pop{from{opacity:0;transform:scale(.2)}}' +
+    '@keyframes pop{from{transform:scale(.2)}}' +
     MOTION_OFF +
     '</style>' +
     `<defs>${GOLD}</defs>` +
@@ -665,6 +665,10 @@ const faceArt = (face: FaceName) => {
 
 // Which face shows when, from now on: a mood for a while, then the resting face, then sleep.
 type Seg = { face: FaceName; from: number; to: number | null }
+
+// A surface may show the picture before its animations run, or hold it still: the face that is on now must be
+// drawn at rest, so only the faces still to come start hidden.
+const isShownAtRest = (seg: Seg): boolean => seg.from <= 0 && (seg.to === null || seg.to > 0)
 
 const timelineOf = (n: Nook): Seg[] => {
   const segs: Seg[] = []
@@ -1308,7 +1312,7 @@ export const nookSvg = (n: Nook) => {
     segs
       .map(
         seg =>
-          `.f-${seg.face}{opacity:0;animation:on .4s ${seg.from.toFixed(2)}s both` +
+          `.f-${seg.face}{opacity:${isShownAtRest(seg) ? 1 : 0};animation:on .4s ${seg.from.toFixed(2)}s both` +
           (seg.to === null ? '}' : `,off .4s ${seg.to.toFixed(2)}s forwards}`),
       )
       .join('') +
