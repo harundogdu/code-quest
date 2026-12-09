@@ -1013,3 +1013,81 @@ test('the podium draws each name as text, and an empty step when fewer than thre
   expect(svg).not.toContain('<b>')
   expect(svg.match(/stroke-dasharray="3 3"/g)?.length).toBe(2)
 })
+
+test('a permission prompt puts a red mark on the band until its call is answered, and another call leaves it up', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+  // Nothing beneath answers: the engine would show the person its prompt.
+  on('classic.PermissionRequest', () => ({}))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' } })
+
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: 'Claude needs your OK to use Bash' })).toBeDefined()
+  expect(String((await band.find({ type: 'Svg' }))?.props.source)).toContain('class="ask"')
+
+  // A read that finishes meanwhile is not the call the person is answering.
+  await $.tool.call({ tool: 'Read', file_path: '/a.js' })
+  expect(await band.find({ type: 'Text', text: 'Claude needs your OK to use Bash' })).toBeDefined()
+
+  await $.tool.call({ tool: 'Bash', command: 'rm -rf build' })
+  expect(await band.find({ type: 'Text', text: /needs your OK/ })).toBeUndefined()
+  expect(String((await band.find({ type: 'Svg' }))?.props.source)).not.toContain('class="ask"')
+  await band.unmount()
+})
+
+test('a permission prompt a hook answers raises no mark, and an interrupted turn takes the mark down', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('classic.PermissionRequest', (_, e) => (e.tool_name === 'Read' ? { decision: { behavior: 'allow' } } : {}))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.classic.PermissionRequest({ tool_name: 'Read', tool_input: { file_path: '/a.js' } })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await band.find({ type: 'Text', text: /needs your OK/ })).toBeUndefined()
+
+  await $.classic.PermissionRequest({ tool_name: 'Write', tool_input: { file_path: '/a.js', content: '' } })
+  expect(await band.find({ type: 'Text', text: 'Claude needs your OK to use Write' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: ' ! ' })).toBeDefined()
+
+  await $.turn.complete({ ...answered('t1'), isAborted: true, reason: 'aborted' })
+  expect(await band.find({ type: 'Text', text: /needs your OK/ })).toBeUndefined()
+  await band.unmount()
+})
+
+test('a question and a plan show the mark while they wait, on every surface', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  const seen: string[] = []
+  on('tool.call', async () => {
+    for (const surface of SURFACES) {
+      const band = await $.ui.mount({ ...BAND, surface })
+      seen.push(`${surface}: ${(await band.find({ type: 'Text', text: /^Claude/ }))?.text ?? 'none'}`)
+      await band.unmount()
+    }
+
+    return { result: {} }
+  })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ tool: 'AskUserQuestion', questions: [] })
+  await $.tool.call({ tool: 'ExitPlanMode' })
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'a', new_string: 'b' })
+
+  expect(seen).toEqual([
+    ...SURFACES.map(surface => `${surface}: Claude asked you a question`),
+    ...SURFACES.map(surface => `${surface}: Claude’s plan waits for your approval`),
+    ...SURFACES.map(surface => `${surface}: none`),
+  ])
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: /^Claude/ })).toBeUndefined()
+  await band.unmount()
+})

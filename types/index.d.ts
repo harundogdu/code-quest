@@ -92,6 +92,8 @@ declare module 'claude-code' {
       /** The room panel's field for a friend's code is open. */
       isVisitOpen: boolean
       visiting: string
+      /** The tool whose question or permission prompt waits on the person; '' when nothing does. */
+      waitingOn: string
       tick: number
       crew: Crew
       recaps: StateFamily<Recap>

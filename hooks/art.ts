@@ -504,6 +504,8 @@ export type Nook = {
   finds: readonly Find[]
   helpers: number
   visitor: VisitorId | null
+  /** A question or permission prompt waits on the person: a red mark pulses over the companion. */
+  isWaiting?: boolean
   /** Drawn for a band-wide strip: the wall and desk run on past both sides of the room. */
   isWide?: boolean
 }
@@ -1302,6 +1304,7 @@ export const nookSvg = (n: Nook) => {
     '@keyframes flutter{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.35)}}' +
     `.helper{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('bob', 1.6)}}.led2{animation:${loop('dots', 1.4)}}` +
     `.dot{animation:${loop('dots', 1.4)}}.dot2{animation-delay:${lock(1.4, 0.47)}}.dot3{animation-delay:${lock(1.4, 0.94)}}` +
+    `@keyframes ask{0%,100%{opacity:1}50%{opacity:.25}}.ask{animation:${loop('ask', 1.2)}}` +
     segs
       .map(
         seg =>
@@ -1362,12 +1365,19 @@ export const nookSvg = (n: Nook) => {
     `<ellipse cx="${CX}" cy="77" rx="25" ry="1.8" fill="#000" opacity=".3"/>` +
     `<ellipse cx="${CX}" cy="74.6" rx="22" ry="3.4" fill="#8A4B5E"/><ellipse cx="${CX}" cy="73.6" rx="17" ry="1.8" fill="#A35E72" opacity=".8"/>` +
     `<g transform="translate(${CX - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="b">${bodyOf(stage)}${faces}${wear}</g></g>${sparkles}</g>`
+  // The thinking dots give way to the mark: Claude is not thinking now, it is waiting on you.
+  const waiting = n.isWaiting === true
+    ? `<g class="ask"><path d="M${CX + 33} 20l-5 6 1-6z" fill="#D9534F"/>` +
+      `<circle cx="${CX + 34}" cy="12" r="8.5" fill="#D9534F" stroke="#FFE3DC" stroke-width="1.2"/>` +
+      `<rect x="${CX + 32.7}" y="6" width="2.6" height="8" rx="1.3" fill="#FFFFFF"/>` +
+      `<circle cx="${CX + 34}" cy="17" r="1.5" fill="#FFFFFF"/></g>`
+    : ''
   const working = n.isWorking
     ? `<rect x="${CX - 20}" y="70.5" width="40" height="5.5" rx="1.6" fill="#2B3140" stroke="#3E4658" stroke-width=".8"/>` +
       `<path d="M${CX - 17} 73h34" stroke="#5A6378" stroke-width="1.2" stroke-dasharray="2 1.2"/>` +
       `<g class="tap"><ellipse cx="${CX - 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
       `<g class="tap tap2"><ellipse cx="${CX + 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
-      [0, 1, 2].map(i => `<circle class="dot${i > 0 ? ` dot${i + 1}` : ''}" cx="${CX + 24 + i * 5}" cy="${26 - i * 2}" r="1.3" fill="#E6E1D6"/>`).join('')
+      (n.isWaiting === true ? '' : [0, 1, 2].map(i => `<circle class="dot${i > 0 ? ` dot${i + 1}` : ''}" cx="${CX + 24 + i * 5}" cy="${26 - i * 2}" r="1.3" fill="#E6E1D6"/>`).join(''))
     : ''
   // Light: the lamp warms the desk and the companion's near side, the screen cools its far side
   // while it works, and the window throws the hour's colour onto the desk.
@@ -1444,6 +1454,7 @@ export const nookSvg = (n: Nook) => {
     plantArt(n.decor.plant) +
     vignette +
     chest +
+    waiting +
     '</g></svg>'
   )
 }

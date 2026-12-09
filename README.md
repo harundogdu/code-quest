@@ -47,6 +47,8 @@ what the new one saved.
   hides the picture and shows the XP bar; Picture brings it back. The band opens the way you left it.
   The ranks panel stands this week's (or all time's) first three on a podium with their companions, and lists the
   next places beside it.
+- **Waiting on you.** When Claude asks you a question, waits for you to approve its plan or needs your OK to use a
+  tool, a red ! heads the band and pulses over your companion. It goes as soon as you answer.
 - **The room.**
   - The window follows your local time: dawn, midday sun, dusk, then a night sky with stars.
   - A clock on the right-hand wall tells the real time.

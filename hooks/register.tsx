@@ -203,6 +203,7 @@ const decorSlot = atom({ plugin: 'code-quest', key: 'decorSlot' } as const, 'wal
 const isVisitOpen = atom({ plugin: 'code-quest', key: 'isVisitOpen' } as const, false)
 // The room code of a friend's room being visited, for this session only; '' at home.
 const visiting = atom({ plugin: 'code-quest', key: 'visiting' } as const, '')
+const waitingOn = atom({ plugin: 'code-quest', key: 'waitingOn' } as const, '')
 // Bumped every few minutes so the band redraws and the room's clock is drawn afresh.
 const tick = atom({ plugin: 'code-quest', key: 'tick' } as const, 0)
 const EMPTY_CREW: Crew = { rows: [], done: 0, stopped: 0 }
@@ -1431,6 +1432,35 @@ const sceneOf = (input: Nook) => {
 
 let ticker: { cancel: () => void } | undefined
 
+// ---------------------------------------------------------------- waiting on the person
+
+// These tools stop the turn to ask the person, whatever the permission mode.
+const ASKS_PERSON: ReadonlySet<string> = new Set(['AskUserQuestion', 'ExitPlanMode'])
+
+const waitLineOf = (tool: string) =>
+  tool === 'AskUserQuestion'
+    ? 'Claude asked you a question'
+    : tool === 'ExitPlanMode'
+      ? 'Claude’s plan waits for your approval'
+      : `Claude needs your OK to use ${tool}`
+
+const raiseWait = async ($: EngineInterface, tool: string) => {
+  try {
+    await update($, waitingOn, () => tool)
+  } catch (error) {
+    reportOnce($, error)
+  }
+}
+
+// Only the call that raised it lowers it, so another tool finishing meanwhile leaves it up.
+const lowerWait = async ($: EngineInterface, tool?: string) => {
+  try {
+    await update($, waitingOn, was => (tool === undefined || was === tool ? '' : was))
+  } catch (error) {
+    reportOnce($, error)
+  }
+}
+
 // ---------------------------------------------------------------- the crew
 
 const CREW_ROWS = 3
@@ -1506,6 +1536,8 @@ export const register: Register = on => {
       await loadLook($)
       await loadFinds($)
       await loadSightings($)
+      // A reload keeps the session's state: a prompt answered meanwhile must not leave the mark up.
+      await lowerWait($)
       const startedAt = await $.clock.now()
       await update($, game, g => ({ ...g, live: { ...g.live, activeAt: startedAt } }))
       ticker?.cancel()
@@ -1535,6 +1567,7 @@ export const register: Register = on => {
         await update($, word, () => picked)
         // The chest's big moment lasts until the next prompt, then it folds into one line.
         await update($, isChestFresh, () => false)
+        await lowerWait($)
         await leaveVisit($)
         await update($, game, g => ({ ...g, live: { ...g.live, turn: EMPTY_TURN, mood: 'idle' as Mood, activeAt: now } }))
         await refreshProfile($)
@@ -1558,12 +1591,18 @@ export const register: Register = on => {
 
   // Watches only: the call runs and its result goes back exactly as the engine answered it.
   on('tool.call', async ($, e, next) => {
+    const tool = String(e.tool)
+    if (ASKS_PERSON.has(tool)) {
+      await raiseWait($, tool)
+    }
     const ran = await next(e)
+    // Answered, refused or cancelled: the call is over either way.
+    await lowerWait($, tool)
     try {
       // A background run answers at launch, before anything has passed.
       const command = e.tool === 'Bash' && e.run_in_background !== true ? unquoted(e.command) : ''
       const outcome: Outcome = {
-        tool: String(e.tool),
+        tool,
         isOk: ran.deny === undefined && ran.isError !== true,
         milestone: command === '' ? undefined : MILESTONES.find(m => m.pattern.test(command)),
         now: await $.clock.now(),
@@ -1573,7 +1612,7 @@ export const register: Register = on => {
       // as a background agent has just started and a foreground one has just finished.
       if (e.agentId !== undefined) {
         await refreshCrew($)
-      } else if (AGENT_TOOLS.has(String(e.tool))) {
+      } else if (AGENT_TOOLS.has(tool)) {
         await refreshCrew($, true)
       }
     } catch (error) {
@@ -1583,10 +1622,22 @@ export const register: Register = on => {
     return ran
   })
 
+  // The engine is about to show the person a permission prompt, unless a hook beneath answers it first.
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const answer = await next(e)
+    if (answer.decision === undefined) {
+      await raiseWait($, e.tool_name)
+    }
+
+    return answer
+  })
+
   on('turn.complete', async ($, e, next) => {
     const done = await next(e)
     try {
       if (e.agentId === undefined) {
+        // An interrupted turn ends with its prompt unanswered.
+        await lowerWait($)
         await finishTurn($, e)
         await stampSightings($)
       }
@@ -1695,6 +1746,7 @@ export const register: Register = on => {
     const visit = code === '' ? null : readRoomCode(code)
     const guest = visit === null || visit === 'newer' ? null : visit
     await read($, tick)
+    const waitedOn = await read($, waitingOn)
     const live = (await read($, game)).live
     // A friend's room is shown as it stands at rest, every lantern lit for the visit.
     // The terminal has no picture to show, so it always gets the summary.
@@ -1732,6 +1784,7 @@ export const register: Register = on => {
       finds: foundNow,
       helpers: Math.min(MAX_HELPERS, team.rows.length),
       visitor: guestOnSill?.id ?? null,
+      isWaiting: waitedOn !== '',
       isWide: true,
     })
 
@@ -2143,8 +2196,24 @@ export const register: Register = on => {
         status
       )
 
+    // First in the band, on every surface: a tab may hide the strip, and the terminal has no picture.
+    const waitRow =
+      waitedOn === '' ? null : (
+        <Box flexDirection="row" alignItems="center" gap={1}>
+          <Text bold color="#FFFFFF" backgroundColor="#D9534F">
+            {' ! '}
+          </Text>
+          <Box flexGrow={1} flexShrink={1}>
+            <Text bold color="#E5675A" wrap="truncate-end">
+              {waitLineOf(waitedOn)}
+            </Text>
+          </Box>
+        </Box>
+      )
+
     return (
       <Box flexDirection="column">
+        {waitRow}
         {top}
         {crewStrip}
         {said !== '' && <Text color="#E7B76B">{said}</Text>}
