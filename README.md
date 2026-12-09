@@ -40,15 +40,21 @@ what the new one saved.
 
 ## What you get
 
-- **The band.** Above the prompt, one header row: your level, an XP bar with its figure, what the agent is doing
-  (Idle, Working, Coding, Testing, Done, or Waiting while a prompt waits on you), your streak and combo, and the one thing waiting to
-  be taken: Open chest, or Claim when a quest is finished. In the desktop app and VS Code it comes in three heights,
-  chosen with the buttons at the right end of the header or with a command, and it opens the way you left it:
+- **The band.** Above the prompt, a header that wraps into rows to fit the panel and leaves nothing out: your level and
+  title, your streak and combo, the context pill when it is on, the share button and the height switch (Full, Room,
+  1-Line), then an XP bar stretched over the rest of the row with its figure (`232/350 to Lv 7`) and what the agent is
+  doing (Idle, Working, Coding, Testing, Done, or Waiting while a prompt waits on you). The one thing waiting to be
+  taken, Open chest or Claim when a quest is finished, sits at the end of the switch's row. In a panel about 100
+  columns wide or more (more while a chest or a Claim button is waiting) the title shares a row with the pills and the
+  switch; narrower, they take a row of their own, or two below about 70 columns, and under 40 columns the three
+  labels shrink to ▣ ▭ ▬. The tab row shows the version when it has the room. In the desktop app and VS Code it comes in three heights, chosen
+  with the switch or with a command, and it opens the way you left it:
   - **Full** is the header, the tabs (Room, Quests, Badges, Ranks) and the open tab, which is the Room unless you
     pick another. A tab you press stays open; pressing it again does not close it. Room and a friend's visit show the
     room strip, the other tabs take its place.
   - **Room** is the header and the room strip: no tabs, no pickers.
-  - **1-Line** is one row with the level, the bar, the streak, the quests count and the state.
+  - **1-Line** is one row with the level, the bar and the controls, and as many of the figure, the state, the streak,
+    the quests count and the context as fit.
 
   `/quest quests`, `badges` and `ranks` open that tab in Full for the session, and the height you chose comes back
   next time.
@@ -61,11 +67,11 @@ what the new one saved.
   do not fit, Room falls back to a status row and a quests row, then to one row. Full keeps the status row, the tabs and
   the open tab; 1-Line is the status row with the quests count. Under 64 columns, or with `NO_COLOR` set, the emoji and
   the room go: `*` stands for the streak, `Lv` and the bar stay.
-- **Share card.** The ↗ button in the header (64 columns and wider) opens a picture of your level, streak and best badges in place of the
+- **Share card.** The ↗ button in the header opens a picture of your level, streak and best badges in place of the
   tab. Copy card text puts the same few lines on the clipboard, and Close (or ↗ again, or any tab) puts the tab back.
   It carries counts only: no name, path or repository.
-- **Context pill.** Off by default. `/quest ctx` shows how full the context window is as `ctx 24%` in the header on a
-  wide band (100 columns or more), amber from 70% and red from 90%. It reads a figure Claude Code already has and
+- **Context pill.** Off by default. `/quest ctx` shows how full the context window is as `ctx 24%` in the header at
+  any width, amber from 70% and red from 90%. It reads a figure Claude Code already has and
   costs no model tokens.
 - **Waiting on you.** When Claude asks you a question, waits for you to approve its plan or needs your OK to use a
   tool, a red ! heads the band and pulses over your companion. It goes as soon as you answer.
@@ -95,21 +101,21 @@ what the new one saved.
   ![Four rooms with a comet, the northern lights, a rainbow and the Geminids](docs/sky.png)
 - **The companion.**
   - It starts as an Egg and grows into a Sprout at Lv 5, a Bot at Lv 12, a Drake at Lv 21 and a Legend at Lv 30.
-  - Three more species unlock in Customize under Companion: a fox at Lv 5 (Kit, Fox, Kitsune, Ninetail), a ghost at
+  - Three more species unlock under Companion on the Room tab: a fox at Lv 5 (Kit, Fox, Kitsune, Ninetail), a ghost at
     Lv 10 (Wisp, Ghost, Phantom, Spectre) and a robot at Lv 15 (Chip, Robo, Mech, Titan). They grow at the same
     levels as the classic one, and every species shares the Egg.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - In the Full band, Customize sits at the end of the tab row while the Room tab is open. It opens the parts (companion,
-    wall, desk, computer, light, drink, plant, pet and view), the choices for the open part (the worn one has a check, a locked
-    one shows the level it opens at) and the Copy room code and Visit a friend buttons. The button reads Done while
-    it is open, and it folds again at the start of the next session.
+  - On the Room tab of the Full band the parts (companion, wall, desk, computer, light, drink, plant, pet and view) are
+    always under the room, with the Copy room code and Visit a friend buttons at their end. Pressing a part opens its
+    choices in a row under them (the worn one has a check, a locked one shows the level it opens at); pressing it again
+    closes them. Nothing is open at the start of a session.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
   - The View part changes the landscape in the window: hills, mountains at Lv 4, a rainy city at Lv 8 and a sea
     with a far sail at Lv 11. The sky, sun and moon stay the same, and each view reads by day, at dusk and at night.
-- **Visiting friends.** "Copy room code" under Customize, or `/quest room code`, gives you a short code like
-  `cq2203000000020ie`. A friend presses "Visit a friend" under Customize and pastes it, or runs
+- **Visiting friends.** "Copy room code" under the room, or `/quest room code`, gives you a short code like
+  `cq2203000000020ie`. A friend presses "Visit a friend" and pastes it, or runs
   `/quest visit <code>`, and sees your room in their band until they press Back home or send their next prompt.
   Nothing of theirs is changed or saved.
 - **Daily quests.** Three a day, the same three for everyone. Once any are done, one button in the quests panel

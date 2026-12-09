@@ -36,7 +36,6 @@ import {
   visitorOf,
   wallColumns,
   xpBarSvg,
-  xpTextBar,
 } from './art'
 import type { Nook, Podium, Rarity, SkyEvent, Slot, Stage, Visit, WallItem } from './art'
 import { TERM, TERM_TEXT_COL, cellsOf, questName, questsLine, sceneRows, statusLine, termPlanOf } from './terminal'
@@ -219,7 +218,7 @@ const seat = atom({ plugin: 'code-quest', key: 'seat' } as const, null as Seat |
 const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Board | null)
 const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
 const decor = atom({ plugin: 'code-quest', key: 'decor' } as const, DEFAULT_DECOR as Decor)
-const decorSlot = atom({ plugin: 'code-quest', key: 'decorSlot' } as const, 'species')
+const decorSlot = atom({ plugin: 'code-quest', key: 'decorSlot' } as const, '')
 const isVisitOpen = atom({ plugin: 'code-quest', key: 'isVisitOpen' } as const, false)
 // The room code of a friend's room being visited, for this session only; '' at home.
 const visiting = atom({ plugin: 'code-quest', key: 'visiting' } as const, '')
@@ -726,7 +725,8 @@ const nextLineOf = (v: View) => {
     : `Next: ${badge.name}, ${badge.short}`
 }
 
-// Header, tabs and the filter row come before the wall, each one text row.
+// The header's first row, the tabs and the filter row come before the wall, each one text row. The header's other
+// rows (it takes more of them where the slot is narrow) come on top of the band's budget, not out of the panel's.
 const WALL_FIXED_ROWS = 3
 // The Relics filter's counts and the Next line need cells the filter row only has on a roomy band.
 const FILTER_COUNTS_COLUMNS = 72
@@ -1652,15 +1652,20 @@ const PODIUM_SIDE_PX = PODIUM_ZOOM_PX + 120
 
 // ---------------------------------------------------------------- the header, the tabs and the one row
 
-// Under ROOMY_COLUMNS the band keeps the level, the bar, a state dot, the action and the collapse buttons.
+// The tab row shows the version from this width; the header itself never drops a part for want of width.
 const ROOMY_COLUMNS = 64
 const WIDE_COLUMNS = 100
-// A button in the action slot takes room the ctx pill then no longer has.
-const WIDE_WITH_ACTION_COLUMNS = 110
-// The title keeps this many cells when the row has them, so the bar does not move when the sentence changes.
-const TITLE_CELLS = 22
-const BAR_WIDTH = 112
-const BAR_WIDTH_SMALL = 64
+// Under this the height buttons are glyphs: the three labels no longer fit a row beside anything.
+const GLYPH_BELOW_COLUMNS = 40
+// A Button is its label in `[ ]` on the terminal, and about that much padding in an editor.
+const BUTTON_PAD_CELLS = 4
+// The title may be cut to this many cells before the header's two top rows stop sharing one row.
+const TITLE_MERGE_CELLS = 12
+// A cell left free at the row's end: the host's padding is not in the slot's width.
+const EDGE_CELLS = 1
+const BAR_MIN_PX = 48
+// In the 1-Line height the bar is the facts' companion, not the row's filler.
+const BAR_LINE_MAX_PX = 160
 const BAR_HEIGHT = 8
 
 type Ui = Pick<Elements[RenderSurface], 'Box' | 'Button' | 'Text'>
@@ -1703,7 +1708,8 @@ type Acts = {
 
 type BandInput = {
   acts: Acts
-  bar: RenderElement | null
+  /** The XP bar at a width in px; the terminal has no picture, so it gets none. */
+  bar: (width: number) => RenderElement | null
   columns: number
   /** The percent of the context window, or null when the pill is off or the engine has no reading. */
   ctx: number | null
@@ -1719,10 +1725,10 @@ type BandInput = {
   ready: ReturnType<typeof claimable>
   slot: RenderElement | null
   stage: Stage
-  /** The emoji before the title: the egg's, or the chosen species'. */
+  /** The emoji before the level: the egg's, or the chosen species'. */
   stageGlyph: string
   state: AgentState
-  /** The Room tab's Customize button, carried at the tab row's end so the room needs no row of its own. */
+  /** The terminal's Room tab carries its Customize button at the tab row's end; the band's parts are always shown. */
   tabEnd: RenderElement | null
   v: View
 }
@@ -1739,79 +1745,108 @@ const tabLabels = (b: BandInput, hasCounts = true) =>
     ['ranks', 'Ranks'],
   ] as const
 
-const levelPill = (ui: Ui, v: View) => (
-  <ui.Text key="level" bold color={THEME.color.accent} backgroundColor={THEME.color.levelBg}>
-    {` Lv ${v.level} `}
-  </ui.Text>
-)
+// A piece of a row and the cells it takes, so a row is laid out from what it holds and not left to wrap.
+type Unit = { cells: number; el: RenderElement }
 
-const statePill = (ui: Ui, b: BandInput) =>
-  b.columns < ROOMY_COLUMNS ? (
-    <ui.Text key="state" color={b.state.color}>
-      ●
+const levelText = (v: View) => ` Lv ${v.level} `
+const stateText = (b: BandInput) => ` ● ${b.state.label} `
+const xpText = (v: View) => `${v.into}/${v.need} to Lv ${v.level + 1}`
+const ctxText = (ctx: number) => ` ctx ${ctx}% `
+const buttonCells = (label: string) => cellsOf(label) + BUTTON_PAD_CELLS
+// Cells of a row: what it holds and one cell between neighbours.
+const spanOf = (units: readonly { cells: number }[]) => units.reduce((sum, unit) => sum + unit.cells, 0) + Math.max(0, units.length - 1)
+
+const glyphUnit = (ui: Ui, b: BandInput): Unit => ({ cells: cellsOf(b.stageGlyph), el: <ui.Text key="glyph">{b.stageGlyph}</ui.Text> })
+
+const levelUnit = (ui: Ui, v: View): Unit => ({
+  cells: cellsOf(levelText(v)),
+  el: (
+    <ui.Text key="level" bold color={THEME.color.accent} backgroundColor={THEME.color.levelBg}>
+      {levelText(v)}
     </ui.Text>
-  ) : (
+  ),
+})
+
+const stateUnit = (ui: Ui, b: BandInput): Unit => ({
+  cells: cellsOf(stateText(b)),
+  el: (
     <ui.Text
       key="state"
       color={b.state.id === 'waiting' ? THEME.color.white : b.state.color}
       backgroundColor={b.state.id === 'waiting' ? THEME.color.danger : THEME.color.chipBg}
     >
-      {` ● ${b.state.label} `}
+      {stateText(b)}
     </ui.Text>
-  )
+  ),
+})
 
-// The streak and the combo are one small unit: the days, and the run of calls without an error.
-const pacePill = (ui: Ui, b: BandInput) => {
-  if (b.columns < ROOMY_COLUMNS || (b.v.streak === 0 && b.v.combo < 3)) {
+// The streak and the combo are one pill: the days, and the run of calls without an error in amber.
+const paceUnit = (ui: Ui, b: BandInput, isShort = false): Unit | null => {
+  const hasStreak = b.v.streak > 0
+  const hasCombo = b.v.combo >= 3
+  if (!hasStreak && !hasCombo) {
     return null
   }
-  const days = b.columns >= WIDE_COLUMNS ? `${b.v.streak}-day streak` : `${b.v.streak}d`
+  const days = hasStreak ? ` 🔥 ${isShort ? `${b.v.streak}d` : `${b.v.streak}-day streak`} ${hasCombo ? '· ' : ''}` : ''
+  const combo = hasCombo ? `${hasStreak ? '' : ' '}combo ${b.v.combo} ` : ''
 
-  return (
-    <ui.Box key="pace" flexDirection="row" gap={0}>
-      {b.v.streak > 0 && <ui.Text backgroundColor={THEME.color.chipBg}>{` 🔥 ${days} `}</ui.Text>}
-      {b.v.combo >= 3 && (
-        <ui.Text bold color={THEME.color.amber} backgroundColor={THEME.color.rewardBg}>
-          {` x${b.v.combo} `}
-        </ui.Text>
-      )}
-    </ui.Box>
-  )
+  return {
+    cells: cellsOf(days) + cellsOf(combo),
+    el: (
+      <ui.Box key="pace" flexDirection="row" gap={0}>
+        {hasStreak && <ui.Text backgroundColor={THEME.color.chipBg}>{days}</ui.Text>}
+        {hasCombo && (
+          <ui.Text bold color={THEME.color.amber} backgroundColor={THEME.color.chipBg}>
+            {combo}
+          </ui.Text>
+        )}
+      </ui.Box>
+    ),
+  }
 }
 
-const ctxPill = (ui: Ui, b: BandInput) => {
-  const fits = b.columns >= (b.slot === null ? WIDE_COLUMNS : WIDE_WITH_ACTION_COLUMNS)
-  if (b.ctx === null || !fits) {
+const ctxUnit = (ui: Ui, b: BandInput): Unit | null => {
+  if (b.ctx === null) {
     return null
   }
   const color = b.ctx >= THEME.ctx.dangerAt ? THEME.color.danger : b.ctx >= THEME.ctx.warnAt ? THEME.color.amber : THEME.color.muted
 
-  return (
-    <ui.Text key="ctx" mono color={color} backgroundColor={THEME.color.chipBg}>
-      {` ctx ${b.ctx}% `}
-    </ui.Text>
-  )
+  return {
+    cells: cellsOf(ctxText(b.ctx)),
+    el: (
+      <ui.Text key="ctx" mono color={color} backgroundColor={THEME.color.chipBg}>
+        {ctxText(b.ctx)}
+      </ui.Text>
+    ),
+  }
 }
 
-// The picture's own buttons: share, and the three heights. The terminal has no picture, so none of them.
-const controls = (ui: Ui, b: BandInput) => {
-  if (!b.hasArt) {
-    return null
-  }
-  const heights = [
-    ['full', '▣'],
-    ['room', '▭'],
-    ['line', '▬'],
-  ] as const
+const HEIGHTS = [
+  ['full', 'Full', '▣'],
+  ['room', 'Room', '▭'],
+  ['line', '1-Line', '▬'],
+] as const
 
-  return (
-    <ui.Box key="controls" flexDirection="row" alignItems="center" gap={1}>
-      {b.columns >= ROOMY_COLUMNS && <ui.Button key="share" label="↗" dimColor={!b.isSharing} onPress={b.acts.share} />}
-      {heights.map(([mode, glyph]) => (
-        <ui.Button key={`collapse-${mode}`} label={glyph} dimColor={b.mode !== mode} onPress={b.acts.collapse(mode)} />
-      ))}
-    </ui.Box>
-  )
+const shareUnit = (ui: Ui, b: BandInput): Unit => ({
+  cells: buttonCells('↗'),
+  el: <ui.Button key="share" label="↗" dimColor={!b.isSharing} onPress={b.acts.share} />,
+})
+
+// The three heights as the labelled switch (selected is the plain Button, the others dim), or as glyphs when even the
+// labels would not fit. `isGlyph` is decided by the caller, who knows the row.
+const switchUnit = (ui: Ui, b: BandInput, isGlyph: boolean): Unit => {
+  const labels = HEIGHTS.map(([, label, glyph]) => (isGlyph ? glyph : label))
+
+  return {
+    cells: spanOf(labels.map(label => ({ cells: buttonCells(label) }))),
+    el: (
+      <ui.Box key="switch" flexDirection="row" alignItems="center" gap={1}>
+        {HEIGHTS.map(([mode], i) => (
+          <ui.Button key={`collapse-${mode}`} label={labels[i] ?? ''} dimColor={b.mode !== mode} onPress={b.acts.collapse(mode)} />
+        ))}
+      </ui.Box>
+    ),
+  }
 }
 
 // One slot for what is waiting to be taken: the chest in every height, or a finished quest while the
@@ -1835,61 +1870,145 @@ const actionSlot = (ui: Ui, b: Pick<BandInput, 'acts' | 'mode' | 'open' | 'ready
   )
 }
 
-// The level, the title, the XP bar and its figure on the left; what is going on and what to press on the right.
-const headerRow = (ui: Ui, b: BandInput) => {
-  const isNarrow = b.columns < ROOMY_COLUMNS
+const slotUnit = (b: BandInput): Unit | null =>
+  b.slot === null ? null : { cells: buttonCells(b.slot.type === 'Button' ? String(b.slot.props.label) : ''), el: b.slot }
 
-  return (
-    <ui.Box key="header" flexDirection="row" alignItems="center" gap={1}>
-      {!isNarrow && <ui.Text>{b.stageGlyph}</ui.Text>}
-      {levelPill(ui, b.v)}
-      {!isNarrow && (
-        <ui.Box width={TITLE_CELLS} flexShrink={1}>
-          <ui.Text color={b.isSky ? THEME.color.sky : undefined} dimColor={!b.isSky} wrap="truncate-end">
-            {b.label}
-          </ui.Text>
-        </ui.Box>
-      )}
-      {b.bar}
-      {!isNarrow && (
-        <ui.Text mono color={THEME.color.muted}>
-          {`${b.v.into}/${b.v.need}`}
+const rowOf = (ui: Ui, key: string, children: readonly RenderElement[]) => (
+  <ui.Box key={key} flexDirection="row" alignItems="center" gap={1}>
+    {children}
+  </ui.Box>
+)
+
+// The header is a column of rows chosen from the cells each part takes, so nothing is dropped and the row count is
+// known to the tests. Row A is the level and the title; row B the pace, the
+// context, the share button and the height switch with what is waiting to be taken; row C the XP bar stretched over
+// what is free, its figures and the state. A and B share one row when they fit with a short title; B goes onto a row
+// of its own, or two, when they do not.
+const headerRows = (ui: Ui, b: BandInput): RenderElement[] => {
+  const room = b.columns - EDGE_CELLS
+  const glyph = glyphUnit(ui, b)
+  const level = levelUnit(ui, b.v)
+  const title: Unit = {
+    cells: cellsOf(b.label),
+    el: (
+      <ui.Box key="title" flexShrink={1}>
+        <ui.Text bold color={b.isSky ? THEME.color.sky : undefined} wrap="truncate-end">
+          {b.label}
         </ui.Text>
-      )}
-      <ui.Box flexGrow={1} />
-      {statePill(ui, b)}
-      {pacePill(ui, b)}
-      {ctxPill(ui, b)}
-      {b.slot}
-      {controls(ui, b)}
-    </ui.Box>
+      </ui.Box>
+    ),
+  }
+  const pace = paceUnit(ui, b)
+  const ctx = ctxUnit(ui, b)
+  const slot = slotUnit(b)
+  const switcher = switchUnit(ui, b, b.columns < GLYPH_BELOW_COLUMNS)
+  // The pace, the context and the share button lead; the switch and what is waiting to be taken end the row.
+  const lead = [pace, ctx, shareUnit(ui, b)].filter((unit): unit is Unit => unit !== null)
+  const end = [switcher, slot].filter((unit): unit is Unit => unit !== null)
+  const isMerged = spanOf([glyph, level, { ...title, cells: Math.min(title.cells, TITLE_MERGE_CELLS) }]) + 1 + spanOf([...lead, ...end]) <= room
+  const spacer = <ui.Box key="spacer" flexGrow={1} />
+  const state = stateUnit(ui, b)
+  const xp: Unit = {
+    cells: cellsOf(xpText(b.v)),
+    el: (
+      <ui.Text key="xp" mono color={THEME.color.muted}>
+        {xpText(b.v)}
+      </ui.Text>
+    ),
+  }
+  const barPx = Math.max(BAR_MIN_PX, Math.floor((room - spanOf([xp, state]) - 1) * THEME.px.cell))
+  const bar = b.bar(barPx)
+  const rowC = rowOf(ui, 'header-xp', [...(bar === null ? [] : [bar]), xp.el, state.el])
+  if (isMerged) {
+    return [rowOf(ui, 'header-top', [glyph.el, level.el, title.el, spacer, ...lead.map(unit => unit.el), ...end.map(unit => unit.el)]), rowC]
+  }
+  // Pack B left to right into rows that hold the cells they are given; whole on one row, the switch sits at its end.
+  const packed: Unit[][] = []
+  for (const unit of [...lead, ...end]) {
+    const last = packed[packed.length - 1]
+    if (last !== undefined && spanOf([...last, unit]) <= room) {
+      last.push(unit)
+    } else {
+      packed.push([unit])
+    }
+  }
+  const rowsB = packed.map((units, i) =>
+    rowOf(
+      ui,
+      `header-pills-${i}`,
+      packed.length === 1 ? [...lead.map(unit => unit.el), spacer, ...end.map(unit => unit.el)] : units.map(unit => unit.el),
+    ),
   )
+
+  return [rowOf(ui, 'header-top', [glyph.el, level.el, title.el]), ...rowsB, rowC]
 }
 
-// The 1-Line height: the same facts in one row, with the quests as a count since there are no tabs.
+// The level, the title, the pace and the controls, then the XP bar with its figures and the state.
+const headerRow = (ui: Ui, b: BandInput) => (
+  <ui.Box key="header" flexDirection="column" rowGap="sm">
+    {headerRows(ui, b)}
+  </ui.Box>
+)
+
+// The 1-Line height: the same facts in one row, with the quests as a count since there are no tabs. The level, the bar,
+// the controls and what waits to be taken always show; the figures, the state, the pace, the quests and the context
+// join them in that order while the row has the cells, so the row never wraps onto a second line. The switch is
+// glyphs when that keeps more of the facts than its labels would.
 const miniRow = (ui: Ui, b: BandInput) => {
-  const isNarrow = b.columns < ROOMY_COLUMNS
+  const room = b.columns - EDGE_CELLS
+  const level = levelUnit(ui, b.v)
+  const slot = slotUnit(b)
   const quests = b.v.quests.filter(quest => quest.isClaimed).length
-  const pace = pacePill(ui, b)
+  const questsText = `Quests ${quests}/${QUESTS_A_DAY}${b.ready.length > 0 ? ' ●' : ''}`
+  const barMinCells = Math.ceil(BAR_MIN_PX / THEME.px.cell)
+  const share = shareUnit(ui, b)
+  const optional: [string, Unit | null][] = [
+    ['glyph', glyphUnit(ui, b)],
+    [
+      'figures',
+      {
+        cells: cellsOf(`${b.v.into}/${b.v.need}`),
+        el: (
+          <ui.Text key="xp" mono color={THEME.color.muted}>
+            {`${b.v.into}/${b.v.need}`}
+          </ui.Text>
+        ),
+      },
+    ],
+    ['state', stateUnit(ui, b)],
+    ['pace', paceUnit(ui, b, true)],
+    ['quests', { cells: cellsOf(questsText), el: <ui.Text key="quests" dimColor>{questsText}</ui.Text> }],
+    ['ctx', ctxUnit(ui, b)],
+  ]
+  const plan = (isGlyph: boolean) => {
+    const switcher = switchUnit(ui, b, isGlyph)
+    const kept = new Map<string, Unit>()
+    let used = spanOf([level, { cells: barMinCells }, share, switcher, ...(slot === null ? [] : [slot])])
+    for (const [name, unit] of optional) {
+      if (unit !== null && used + 1 + unit.cells <= room) {
+        kept.set(name, unit)
+        used += 1 + unit.cells
+      }
+    }
+
+    return { switcher, kept, used }
+  }
+  const labelled = plan(false)
+  const glyphs = plan(true)
+  const { switcher, kept, used } = glyphs.kept.size > labelled.kept.size ? glyphs : labelled
+  // The bar takes what the kept parts leave, up to a modest length.
+  const barPx = Math.min(BAR_LINE_MAX_PX, Math.max(BAR_MIN_PX, Math.floor((room - used + barMinCells) * THEME.px.cell)))
 
   return (
     <ui.Box key="mini" flexDirection="row" alignItems="center" gap={1}>
-      {!isNarrow && <ui.Text>{b.stageGlyph}</ui.Text>}
-      {levelPill(ui, b.v)}
-      {b.bar}
-      {!isNarrow && (
-        <ui.Text mono color={THEME.color.muted}>
-          {`${b.v.into}/${b.v.need}`}
-        </ui.Text>
-      )}
-      {pace !== null && <ui.Text dimColor>·</ui.Text>}
-      {pace}
-      {!isNarrow && <ui.Text dimColor>{`· Quests ${quests}/${QUESTS_A_DAY}${b.ready.length > 0 ? ' ●' : ''} ·`}</ui.Text>}
-      {statePill(ui, b)}
-      {ctxPill(ui, b)}
+      {kept.get('glyph')?.el}
+      {level.el}
+      {b.bar(barPx)}
+      {optional.map(([name]) => (name === 'glyph' ? null : kept.get(name)?.el))}
       <ui.Box flexGrow={1} />
-      {b.slot}
-      {controls(ui, b)}
+      {slot?.el}
+      {share.el}
+      {switcher.el}
     </ui.Box>
   )
 }
@@ -1901,12 +2020,13 @@ const miniRow = (ui: Ui, b: BandInput) => {
 type TabsFit = { hasCounts: boolean; hasVersion: boolean }
 const VERSION_LABEL = `code-quest v${VERSION}`
 const CUSTOMIZE_CELLS = 15
+// A Button is its label in `[ ]`; the spacer between the Buttons and what follows costs a gap on each side.
+const tabsSpan = (b: BandInput, isCounted: boolean) =>
+  tabLabels(b, isCounted).reduce((sum, [, label]) => sum + cellsOf(label) + BUTTON_PAD_CELLS, 0) + tabLabels(b).length - 1
 const tabsFitOf = (b: BandInput): TabsFit => {
-  // A Button is its label in `[ ]`; the spacer between the Buttons and what follows costs a gap on each side.
-  const span = (counted: boolean) => tabLabels(b, counted).reduce((sum, [, label]) => sum + cellsOf(label) + 4, 0) + tabLabels(b).length - 1
-  const hasCounts = span(true) + (b.tabEnd === null ? 0 : CUSTOMIZE_CELLS + 2) <= b.columns
+  const hasCounts = tabsSpan(b, true) + (b.tabEnd === null ? 0 : CUSTOMIZE_CELLS + 2) <= b.columns
 
-  return { hasCounts, hasVersion: b.tabEnd === null && b.columns >= ROOMY_COLUMNS && span(hasCounts) + 2 + cellsOf(VERSION_LABEL) <= b.columns }
+  return { hasCounts, hasVersion: b.tabEnd === null && b.columns >= ROOMY_COLUMNS && tabsSpan(b, hasCounts) + 2 + cellsOf(VERSION_LABEL) <= b.columns }
 }
 
 const tabsRow = (ui: Ui, b: BandInput, fit?: TabsFit) => (
@@ -1916,7 +2036,7 @@ const tabsRow = (ui: Ui, b: BandInput, fit?: TabsFit) => (
     ))}
     <ui.Box flexGrow={1} />
     {b.tabEnd}
-    {(fit === undefined ? b.columns >= ROOMY_COLUMNS && b.tabEnd === null : fit.hasVersion) && (
+    {(fit === undefined ? b.tabEnd === null && tabsSpan(b, true) + 2 + cellsOf(VERSION_LABEL) <= b.columns : fit.hasVersion) && (
       <ui.Text mono dimColor>
         {VERSION_LABEL}
       </ui.Text>
@@ -2317,6 +2437,7 @@ export const register: Register = on => {
 
     // The band has little height in an editor, so every panel is a handful of one-line rows.
     const isCustomOpen = await read($, isCustomizing)
+
     let panel: RenderElement | null = null
     if (open === 'quests') {
       panel = (
@@ -2600,24 +2721,38 @@ export const register: Register = on => {
           </Box>
         )
     } else if (open === 'room') {
-      // Customize sits at the end of the tab row, so a closed room panel takes no row: the desktop app gives the band a
-      // short window and scrolls it to the bottom, which pushed the header out of sight. Open, it shows one part of the
-      // room at a time as buttons, that part's choices under them, then the room code and a visit. A locked choice stays
-      // dim and, pressed, says the level it opens at.
+      // The band always shows the parts under the room, as buttons; pressing one opens that part's choices in a row
+      // under them, and pressing it again closes it, so a closed band takes no more rows than the parts need. The
+      // terminal keeps its Customize toggle and one part held open. A locked choice stays dim and, pressed, says the
+      // level it opens at.
       const held = await read($, decorSlot)
-      const entry = DECOR.find(item => item.slot === held) ?? DECOR[0]
+      const entry = DECOR.find(item => item.slot === held) ?? (hasArt ? undefined : DECOR[0])
       const isAsking = await read($, isVisitOpen)
-      panel = !isCustomOpen ? null : (
+      const copyRoom = (
+        <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
+      )
+      const visitOpen = (
+        <Button
+          key="visit-open"
+          label={isAsking ? 'Cancel visit' : 'Visit a friend'}
+          dimColor
+          onPress={guarded($, () => update($, isVisitOpen, was => !was))}
+        />
+      )
+      panel = !hasArt && !isCustomOpen ? null : (
         <Box flexDirection="column" rowGap="sm">
           <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
             {DECOR.map(item => (
               <Button
                 key={`decor-part-${item.slot}`}
-                label={isPlain ? item.label : `${THEME.part[item.slot]} ${item.label}`}
+                label={hasArt || isPlain ? item.label : `${THEME.part[item.slot]} ${item.label}`}
                 dimColor={item.slot !== entry?.slot}
-                onPress={guarded($, () => update($, decorSlot, () => item.slot))}
+                onPress={guarded($, () => update($, decorSlot, was => (hasArt && was === item.slot ? '' : item.slot)))}
               />
             ))}
+            {hasArt && <Box flexGrow={1} />}
+            {hasArt && copyRoom}
+            {hasArt && visitOpen}
           </Box>
           {isAsking ? (
             <Input
@@ -2652,15 +2787,12 @@ export const register: Register = on => {
               </Box>
             )
           )}
-          <Box flexDirection="row" alignItems="center" gap={1}>
-            <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
-            <Button
-              key="visit-open"
-              label={isAsking ? 'Cancel visit' : 'Visit a friend'}
-              dimColor
-              onPress={guarded($, () => update($, isVisitOpen, was => !was))}
-            />
-          </Box>
+          {!hasArt && (
+            <Box flexDirection="row" alignItems="center" gap={1}>
+              {copyRoom}
+              {visitOpen}
+            </Box>
+          )}
         </Box>
       )
     } else if (open === 'chest' && !v.isChestReady) {
@@ -2781,17 +2913,10 @@ export const register: Register = on => {
       share: guarded($, () => update($, isSharing, was => !was)),
       tab: target => guarded($, () => showTab($, target, !hasArt)),
     }
-    const barWidth = mode === 'line' ? BAR_WIDTH_SMALL : BAR_WIDTH
     const isSky = hasArt && skyLine !== ''
     const band: BandInput = {
       acts,
-      bar: hasArt ? (
-        art(xpBarSvg(v.into, v.need, barWidth, BAR_HEIGHT), `${v.into} of ${v.need} XP to Lv ${v.level + 1}`, barWidth, BAR_HEIGHT)
-      ) : (
-        <Text key="xp-bar" color={THEME.color.amber}>
-          {xpTextBar(v.into, v.need)}
-        </Text>
-      ),
+      bar: width => art(xpBarSvg(v.into, v.need, Math.round(width), BAR_HEIGHT), `${v.into} of ${v.need} XP to Lv ${v.level + 1}`, Math.round(width), BAR_HEIGHT),
       columns: e.props.bodyColumns,
       ctx: (await read($, isCtxShown)) ? await ctxPercent($) : null,
       hasArt,
@@ -2807,7 +2932,7 @@ export const register: Register = on => {
       stageGlyph: stageGlyphOf(stage.name, room.species),
       state,
       tabEnd:
-        mode === 'full' && open === 'room' && guest === null ? (
+        !hasArt && mode === 'full' && open === 'room' && guest === null ? (
           <Button
             key="customize"
             label={isCustomOpen ? 'Done' : 'Customize'}
