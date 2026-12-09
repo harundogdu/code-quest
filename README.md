@@ -40,13 +40,23 @@ what the new one saved.
 
 ## What you get
 
-- **The band.** Above the prompt: the room, your level, an XP bar, and one quiet line with your streak, combo and
-  today's XP. Buttons open the quests, badges, room and ranks panels; press an open one again to close it.
-  In the desktop app and VS Code the room is a strip across the band at one height, your level and the tabs above
-  it. An open tab takes the strip's place, except Room and a friend's visit, which keep the room in view. Summary
-  hides the picture and shows the XP bar; Picture brings it back. The band opens the way you left it.
+- **The band.** Above the prompt, one header row: your level, an XP bar with its figure, what the agent is doing
+  (Idle, Coding, Done, or Waiting while a prompt waits on you), your streak and combo, and the one thing waiting to
+  be taken: Open chest, or Claim when a quest is finished. In the desktop app and VS Code it comes in three heights,
+  chosen with the buttons at the right end of the header or with a command, and it opens the way you left it:
+  - **Full** is the header, the tabs (Room, Quests, Badges, Ranks) and the open tab, which is the Room unless you
+    pick another. A tab you press stays open; pressing it again does not close it. Room and a friend's visit show the
+    room strip, the other tabs take its place.
+  - **Room** is the header and the room strip: no tabs, no pickers.
+  - **1-Line** is one row with the level, the bar, the streak, the quests count and the state.
+
+  `/quest quests`, `badges` and `ranks` open that tab in Full for the session, and the height you chose comes back
+  next time. The terminal has no picture: it follows the same three heights with text.
   The ranks panel stands this week's (or all time's) first three on a podium with their companions, and lists the
   next places beside it.
+- **Context pill.** Off by default. `/quest ctx` shows how full the context window is as `ctx 24%` in the header on a
+  wide band (100 columns or more), amber from 70% and red from 90%. It reads a figure Claude Code already has and
+  costs no model tokens.
 - **Waiting on you.** When Claude asks you a question, waits for you to approve its plan or needs your OK to use a
   tool, a red ! heads the band and pulses over your companion. It goes as soon as you answer.
 - **The room.**
@@ -70,8 +80,8 @@ what the new one saved.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - `/quest room` opens the room panel: press a part (wall, desk, computer, light, drink, plant or pet), then one of
-    its choices. A locked choice shows the level it opens at.
+  - The Room tab in the Full band holds the room panel: press a part (wall, desk, computer, light, drink, plant or
+    pet), then one of its choices. A locked choice shows the level it opens at.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
 - **Visiting friends.** "Copy room code" in the room panel, or `/quest room code`, gives you a short code like
   `cq1320300020iep`. A friend presses "Visit a friend" in their room panel and pastes it, or runs
@@ -126,7 +136,9 @@ what the new one saved.
 | Command | What it does |
 | --- | --- |
 | `/quest` | Show your level and today's progress |
-| `/quest quests` / `badges` / `ranks` / `room` | Open that panel in the band |
+| `/quest quests` / `badges` / `ranks` | Open that tab in the band (Full, for this session) |
+| `/quest full` / `room` / `line` | Set the band's height: Full, Room (header and room strip) or 1-Line |
+| `/quest ctx` / `ctx on` / `ctx off` | Toggle the context pill in the header (off by default) |
 | `/quest claim` | Claim the XP of finished quests |
 | `/quest chest` | Open today's chest |
 | `/quest card` | Print today's card and copy it to the clipboard |

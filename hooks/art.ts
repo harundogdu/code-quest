@@ -2,6 +2,38 @@
 // state hands the surface the same string and running animations are not restarted.
 import type { Decor, Mood } from '../types'
 
+// One place for every colour and size the band uses. `size` is for Svg text only: the host ignores a
+// Text `size` in VS Code. Colours inside the room's own art (`nookSvg`) are part of the picture and stay there.
+export const THEME = {
+  color: {
+    accent: '#E8925C', // level, XP start, the active thing
+    amber: '#F5B041', // XP end, combo, rewards, medal ring
+    success: '#4ADE80', // claimed, done
+    sky: '#8FB4D8', // visitor and sky line
+    danger: '#D9534F', // the red "!" and a prompt that waits
+    dangerText: '#E5675A', // the words beside the "!"
+    white: '#FFFFFF',
+    muted: '#9A9A9A', // secondary text on the host card
+    faint: '#6B6675', // locked art, ghost seats
+    line: '#3C3C3C', // card borders
+    track: '#3A3A3D', // empty part of a bar
+    chipBg: '#2F2F31', // Text backgroundColor, neutral pill
+    levelBg: '#4A3426', // Text backgroundColor, level pill
+    rewardBg: '#4A3A1C', // Text backgroundColor, +XP chip
+    gold: ['#FFE08A', '#E8912D'], // medal face, top to bottom
+    goldEdge: '#8A4B12',
+  },
+  size: { svgMin: 11, caption: 11, footnote: 12, body: 13, heading: 15, title: 18 },
+  radius: { pill: 6, card: 8, chip: 4, bar: 4 },
+  stage: { Egg: '🥚', Sprout: '🌱', Bot: '🤖', Drake: '🐲', Legend: '🏆' },
+  swatch: { ink: '#4A5068', forest: '#3F7A5A', plum: '#7A4F8C', cocoa: '#8A6244', navy: '#3F6FA8' },
+  ctx: { warnAt: 70, dangerAt: 90 }, // percent of the context window
+  room: { height: 112 },
+  band: { budget: 300, row: 18 }, // px a band may take before the panel scrolls, and one text row
+} as const
+
+export const VERSION = '0.14.0'
+
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
 // reduced motion they are held still at that frame instead of switched off.
@@ -72,7 +104,7 @@ export const bodyOf = (stage: Stage) => {
 
 export const GOLD =
   '<linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">' +
-  '<stop offset="0" stop-color="#FFE08A"/><stop offset="1" stop-color="#E8912D"/></linearGradient>'
+  `<stop offset="0" stop-color="${THEME.color.gold[0]}"/><stop offset="1" stop-color="${THEME.color.gold[1]}"/></linearGradient>`
 
 export const celebrationSvg = (label: string) => {
   const size = label.length > 2 ? 14 : 18
@@ -92,7 +124,7 @@ export const celebrationSvg = (label: string) => {
     `<defs>${GOLD}</defs>` +
     '<circle class="ring" cx="32" cy="32" r="29" fill="none" stroke="#F4B740" stroke-width="2" ' +
     'stroke-dasharray="3 6" stroke-linecap="round"/>' +
-    '<g class="pop"><path d="M32 10L51 21V43L32 54L13 43V21Z" fill="url(#gold)" stroke="#8A4B12" stroke-width="2"/>' +
+    `<g class="pop"><path d="M32 10L51 21V43L32 54L13 43V21Z" fill="url(#gold)" stroke="${THEME.color.goldEdge}" stroke-width="2"/>` +
     `<text x="32" y="${(32 + size * 0.36).toFixed(1)}" text-anchor="middle" font-family="system-ui, sans-serif" ` +
     `font-size="${size}" font-weight="800" fill="#3B1D05">${label}</text></g>` +
     `<path class="spark" d="${star(9, 11, 4)}" fill="#FFC94D"/>` +
@@ -513,7 +545,7 @@ export type Nook = {
 // The wide strip: the room in the middle of three room-widths, drawn at a fixed height. The markup's
 // own width is the strip's at that height, so a slot narrower than it trims the sides (`slice`) and
 // never the floor or the ceiling.
-export const WIDE_HEIGHT = 112
+export const WIDE_HEIGHT = THEME.room.height
 const WIDE_SIDE = 400
 
 const WALLS: Record<string, string> = {
@@ -1475,7 +1507,7 @@ const cut = (text: string, most: number) => (text.length > most ? `${text.slice(
 // Second, first, third from the left; the first step is tallest. An empty step waits with a dim mark.
 const STEPS = [
   { place: 2, cx: 52, top: 70, top2: '#D9DEE8', face: '#9AA3B5', ink: '#2E3442' },
-  { place: 1, cx: 120, top: 60, top2: '#FFE08A', face: '#E8A23A', ink: '#3B1D05' },
+  { place: 1, cx: 120, top: 60, top2: THEME.color.gold[0], face: '#E8A23A', ink: '#3B1D05' },
   { place: 3, cx: 188, top: 78, top2: '#F0B48A', face: '#B86E3E', ink: '#3A1A08' },
 ] as const
 const PODIUM_FOOT = 98
@@ -1502,7 +1534,7 @@ export const podiumSvg = (top: readonly Podium[]) => {
       `<g class="b" style="animation-delay:-${step.place * 1.3}s">${bodyOf(stage).replace(/url\(#mb\)/g, `url(#${id})`)}${faceArt('idle')}</g></g>`
     const label =
       `<text x="${step.cx}" y="${step.top - 31}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.5" ` +
-      `font-weight="${who.isMe ? 800 : 600}" fill="${who.isMe ? '#E0745A' : '#E8E2D6'}">${escapeXml(cut(who.name, 12))}</text>` +
+      `font-weight="${who.isMe ? 800 : 600}" fill="${who.isMe ? THEME.color.accent : '#E8E2D6'}">${escapeXml(cut(who.name, 12))}</text>` +
       `<text x="${step.cx}" y="${step.top - 41}" text-anchor="middle" font-family="system-ui,sans-serif" ` +
       `font-size="7.5" font-weight="600" fill="#9A93A8">${who.xp} XP · Lv ${who.level}</text>`
 
@@ -1520,4 +1552,29 @@ export const podiumSvg = (top: readonly Podium[]) => {
     steps +
     '</svg>'
   )
+}
+
+// ---------------------------------------------------------------- the xp bar
+
+// Static on purpose: no class and no animation, so a redraw never restarts the room beside it, and the
+// bar is complete at the first frame. The caller redraws it only when the whole-pixel fill moves.
+export const xpBarSvg = (into: number, need: number, width = 112, height = 8) => {
+  const fill = Math.max(0, Math.min(width, Math.round((into / Math.max(1, need)) * width)))
+  const r = height / 2
+
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+    `<defs><linearGradient id="xg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="${THEME.color.accent}"/>` +
+    `<stop offset="1" stop-color="${THEME.color.amber}"/></linearGradient></defs>` +
+    `<rect width="${width}" height="${height}" rx="${r}" fill="${THEME.color.track}"/>` +
+    (fill > 0 ? `<rect width="${Math.max(fill, height)}" height="${height}" rx="${r}" fill="url(#xg)"/>` : '') +
+    '</svg>'
+  )
+}
+
+// The terminal has no picture: the same bar in block characters.
+export const xpTextBar = (into: number, need: number, cells = 10) => {
+  const filled = Math.max(0, Math.min(cells, Math.round((into / Math.max(1, need)) * cells)))
+
+  return '█'.repeat(filled) + '░'.repeat(cells - filled)
 }

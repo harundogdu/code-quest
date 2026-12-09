@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { AgentInfo, EngineInterface, Register, RenderElement, RenderSurface, TurnCompleteInput } from 'claude-code'
+import type { AgentInfo, Elements, EngineInterface, Register, RenderElement, RenderSurface, TurnCompleteInput } from 'claude-code'
 
 import {
   DECOR,
@@ -10,6 +10,8 @@ import {
   MOTION_OFF,
   RARITY_COLOR,
   SIGHTINGS,
+  THEME,
+  VERSION,
   celebrationSvg,
   chestSvg,
   findOf,
@@ -29,9 +31,11 @@ import {
   toFinds,
   toSightings,
   visitorOf,
+  xpBarSvg,
+  xpTextBar,
 } from './art'
-import type { Nook, Rarity, SkyEvent, Slot, Visit } from './art'
-import type { Board, BoardRow, Counts, Crew, Decor, Game, Gain, Live, Look, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
+import type { Nook, Rarity, SkyEvent, Slot, Stage, Visit } from './art'
+import type { Board, BoardRow, Collapse, Counts, Crew, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
 
 // ---------------------------------------------------------------- rules
 
@@ -189,7 +193,8 @@ const game = atom({ plugin: 'code-quest', key: 'game' } as const, EMPTY_GAME, { 
 const word = atom({ plugin: 'code-quest', key: 'word' } as const, '')
 const isHidden = atom({ plugin: 'code-quest', key: 'isHidden' } as const, false)
 const tab = atom({ plugin: 'code-quest', key: 'tab' } as const, 'none' as Tab)
-const look = atom({ plugin: 'code-quest', key: 'look' } as const, 'picture' as Look)
+const collapse = atom({ plugin: 'code-quest', key: 'collapse' } as const, 'full' as Collapse)
+const isCtxShown = atom({ plugin: 'code-quest', key: 'isCtxShown' } as const, false)
 const chestWin = atom({ plugin: 'code-quest', key: 'chestWin' } as const, 0)
 const chestFind = atom({ plugin: 'code-quest', key: 'chestFind' } as const, '')
 const isChestFresh = atom({ plugin: 'code-quest', key: 'isChestFresh' } as const, false)
@@ -686,7 +691,7 @@ const gallerySvg = (v: View) => {
       return (
         `<g class="m" style="animation-delay:${(i % 7) * 0.12}s">` +
         `<path d="M${x - 7} ${y + 12}l-4 11 5.5-2 3 5 2.5-10zM${x + 7} ${y + 12}l4 11-5.5-2-3 5-2.5-10z" fill="#D9534F"/>` +
-        `<circle cx="${x}" cy="${y}" r="16" fill="url(#gold)" stroke="#8A4B12" stroke-width="1.6"/>` +
+        `<circle cx="${x}" cy="${y}" r="16" fill="url(#gold)" stroke="${THEME.color.goldEdge}" stroke-width="1.6"/>` +
         `<circle cx="${x}" cy="${y}" r="12" fill="none" stroke="#FFF1C2" stroke-width="1" opacity=".8"/>` +
         `<g clip-path="url(#c${i})"><g transform="rotate(20 ${x} ${y})"><rect class="shine" style="animation-delay:${(i * 0.53) % 4}s" x="${x - 28}" y="${y - 20}" width="9" height="40" fill="#fff" opacity=".55"/></g></g>` +
         `<clipPath id="c${i}"><circle cx="${x}" cy="${y}" r="16"/></clipPath>` +
@@ -704,7 +709,7 @@ const gallerySvg = (v: View) => {
       const howFar = progress === null ? badge.goal : `${Math.min(progress[0], progress[1])}/${progress[1]}`
       const ring =
         share > 0
-          ? `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="#E09F4B" stroke-width="2.4" stroke-linecap="round" ` +
+          ? `<circle cx="${x}" cy="${y}" r="18" fill="none" stroke="${THEME.color.amber}" stroke-width="2.4" stroke-linecap="round" ` +
             `stroke-dasharray="${(arc * share).toFixed(1)} ${arc.toFixed(1)}" transform="rotate(-90 ${x} ${y})"/>`
           : ''
 
@@ -846,6 +851,18 @@ const flush = ($: EngineInterface) =>
     }
   })
 
+// `Done` lasts a few seconds. Nothing else redraws the band when they pass, so one timer, re-armed by each
+// cheer, brings it back to `Idle`.
+const DONE_MS = 6000
+let doneTimer: { cancel: () => void } | undefined
+
+const restAfterCheer = ($: EngineInterface) => {
+  doneTimer?.cancel()
+  doneTimer = $.clock.after(DONE_MS + 200, () => {
+    update($, tick, n => n + 1).catch(() => undefined)
+  })
+}
+
 const settle = async ($: EngineInterface, step: (g: Game) => Settled) => {
   const box: { settled?: Settled } = {}
   await update($, game, g => {
@@ -895,6 +912,7 @@ const rewardProfile = ($: EngineInterface, decide: (p: Profile, now: number) => 
     const before = levelOf(saved.xp - box.won.xp + pending).level
     const after = levelOf(saved.xp + pending).level
     await update($, game, g => ({ ...g, profile: saved, live: { ...g.live, mood: 'cheer' as Mood, moodAt: now, activeAt: now } }))
+    restAfterCheer($)
     await announceRest($, box.spent, saved.streak)
 
     return { ...box.won, levelUp: after > before ? after : 0 }
@@ -1257,8 +1275,13 @@ const summaryNow = async ($: EngineInterface) => {
   )
 }
 
-const showTab = async ($: EngineInterface, next: Tab) => {
+// The tabs are a segmented control: a press selects, and pressing the open one keeps it open. Only the
+// terminal, which has no collapse buttons, lets the open tab close again.
+const showTab = async ($: EngineInterface, next: Tab, canClose = false) => {
   const current = await read($, tab)
+  if (current === next && !canClose) {
+    return
+  }
   const target = current === next ? 'none' : next
   await update($, tab, () => target)
   await update($, note, () => '')
@@ -1267,19 +1290,52 @@ const showTab = async ($: EngineInterface, next: Tab) => {
   }
 }
 
-// The picture or the summary, kept for every session: the band opens the way it was left.
+// How tall the band is, kept for every session: it opens the way it was left. `look` is the key an older
+// version wrote; it is read when `collapse` is missing, and written beside it so an older session follows.
+const COLLAPSE_KEY = 'collapse'
 const LOOK_KEY = 'look'
-const toLook = (raw: unknown): Look => (raw === 'summary' ? 'summary' : 'picture')
+const COLLAPSES: readonly Collapse[] = ['full', 'room', 'line']
+const toCollapse = (raw: unknown, legacy: unknown): Collapse => COLLAPSES.find(mode => mode === raw) ?? (legacy === 'summary' ? 'line' : 'full')
 
-const loadLook = async ($: EngineInterface) => {
-  const stored = toLook(await $.store.get(LOOK_KEY))
-  await update($, look, () => stored)
+const loadCollapse = async ($: EngineInterface) => {
+  const stored = toCollapse(await $.store.get(COLLAPSE_KEY), await $.store.get(LOOK_KEY))
+  await update($, collapse, () => stored)
 }
 
-const flipLook = async ($: EngineInterface) => {
-  const target: Look = (await read($, look)) === 'picture' ? 'summary' : 'picture'
-  await update($, look, () => target)
-  await $.store.set(LOOK_KEY, target)
+const setCollapse = async ($: EngineInterface, mode: Collapse) => {
+  await update($, collapse, () => mode)
+  await $.store.set(COLLAPSE_KEY, mode)
+  await $.store.set(LOOK_KEY, mode === 'line' ? 'summary' : 'picture')
+}
+
+const COLLAPSE_NOTES: Record<Collapse, string> = {
+  full: 'Full band: header, tabs and room.',
+  room: 'Room band: header and room.',
+  line: '1-Line band: one row.',
+}
+
+// Off until asked: the pill is one more number to watch while working.
+const CTX_KEY = 'ctx'
+
+const loadCtx = async ($: EngineInterface) => {
+  const stored = (await $.store.get(CTX_KEY)) === true
+  await update($, isCtxShown, () => stored)
+}
+
+// Read only while the pill is on, so a band that does not show it asks for nothing. A reading that fails is no pill.
+const ctxPercent = async ($: EngineInterface) => {
+  try {
+    const { percent } = (await $.session.usage()).context
+
+    return typeof percent === 'number' ? Math.round(percent) : null
+  } catch {
+    return null
+  }
+}
+
+const setCtx = async ($: EngineInterface, isShown: boolean) => {
+  await update($, isCtxShown, () => isShown)
+  await $.store.set(CTX_KEY, isShown)
 }
 
 // ---------------------------------------------------------------- the room
@@ -1523,19 +1579,258 @@ const PODIUM_LIST = 4
 const PODIUM_WIDTH = 240
 const PODIUM_HEIGHT = 100
 
+// ---------------------------------------------------------------- the header, the tabs and the one row
+
+// Under ROOMY_COLUMNS the band keeps the level, the bar, a state dot, the action and the collapse buttons.
+const ROOMY_COLUMNS = 64
+const WIDE_COLUMNS = 100
+// A button in the action slot takes room the ctx pill then no longer has.
+const WIDE_WITH_ACTION_COLUMNS = 110
+const BAR_WIDTH = 112
+const BAR_WIDTH_SMALL = 64
+const BAR_HEIGHT = 8
+
+type Ui = Pick<Elements[RenderSurface], 'Box' | 'Button' | 'Text'>
+
+type AgentState = { id: 'idle' | 'coding' | 'done' | 'waiting'; label: string; color: string }
+
+// What the agent is doing, from what the band already knows. A prompt that waits wins, then work in
+// progress; `Done` is the few seconds after a cheer, so it never claims the work is over while it runs.
+const agentStateOf = (isWorking: boolean, mood: Mood, moodAt: number, now: number, waitedOn: string): AgentState => {
+  if (waitedOn !== '') {
+    return { id: 'waiting', label: 'Waiting', color: THEME.color.danger }
+  }
+  if (isWorking) {
+    return { id: 'coding', label: 'Coding', color: THEME.color.accent }
+  }
+  if (mood === 'cheer' && now - moodAt < DONE_MS) {
+    return { id: 'done', label: 'Done', color: THEME.color.success }
+  }
+
+  return { id: 'idle', label: 'Idle', color: THEME.color.muted }
+}
+
+// What the person can press. Each is already guarded, so a builder never handles an error.
+type Acts = {
+  chest: () => Promise<void>
+  claim: () => Promise<void>
+  collapse: (mode: Collapse) => () => Promise<void>
+  share: (press: { surface: RenderSurface }) => Promise<void>
+  tab: (next: Tab) => () => Promise<void>
+}
+
+type BandInput = {
+  acts: Acts
+  bar: RenderElement | null
+  columns: number
+  /** The percent of the context window, or null when the pill is off or the engine has no reading. */
+  ctx: number | null
+  hasArt: boolean
+  /** Today's sight or the visitor, which wins over the title. */
+  isSky: boolean
+  label: string
+  mode: Collapse
+  open: Tab
+  owned: number
+  ready: ReturnType<typeof claimable>
+  slot: RenderElement | null
+  stage: Stage
+  state: AgentState
+  v: View
+}
+
+const tabLabels = (b: BandInput) =>
+  [
+    ['room', 'Room'],
+    ['quests', `Quests ${b.v.quests.filter(quest => quest.isClaimed).length}/${QUESTS_A_DAY}${b.ready.length > 0 ? ' ●' : ''}`],
+    ['badges', `Badges ${b.owned}/${BADGES.length}`],
+    ['ranks', 'Ranks'],
+  ] as const
+
+const levelPill = (ui: Ui, v: View) => (
+  <ui.Text key="level" bold color={THEME.color.accent} backgroundColor={THEME.color.levelBg}>
+    {` Lv ${v.level} `}
+  </ui.Text>
+)
+
+const statePill = (ui: Ui, b: BandInput) =>
+  b.columns < ROOMY_COLUMNS ? (
+    <ui.Text key="state" color={b.state.color}>
+      ●
+    </ui.Text>
+  ) : (
+    <ui.Text
+      key="state"
+      color={b.state.id === 'waiting' ? THEME.color.white : b.state.color}
+      backgroundColor={b.state.id === 'waiting' ? THEME.color.danger : THEME.color.chipBg}
+    >
+      {` ● ${b.state.label} `}
+    </ui.Text>
+  )
+
+// The streak and the combo are one small unit: the days, and the run of calls without an error.
+const pacePill = (ui: Ui, b: BandInput) => {
+  if (b.columns < ROOMY_COLUMNS || (b.v.streak === 0 && b.v.combo < 3)) {
+    return null
+  }
+  const days = b.columns >= WIDE_COLUMNS ? `${b.v.streak}-day streak` : `${b.v.streak}d`
+
+  return (
+    <ui.Box key="pace" flexDirection="row" gap={0}>
+      {b.v.streak > 0 && <ui.Text backgroundColor={THEME.color.chipBg}>{` 🔥 ${days} `}</ui.Text>}
+      {b.v.combo >= 3 && (
+        <ui.Text bold color={THEME.color.amber} backgroundColor={THEME.color.rewardBg}>
+          {` x${b.v.combo} `}
+        </ui.Text>
+      )}
+    </ui.Box>
+  )
+}
+
+const ctxPill = (ui: Ui, b: BandInput) => {
+  const fits = b.columns >= (b.slot === null ? WIDE_COLUMNS : WIDE_WITH_ACTION_COLUMNS)
+  if (b.ctx === null || !fits) {
+    return null
+  }
+  const color = b.ctx >= THEME.ctx.dangerAt ? THEME.color.danger : b.ctx >= THEME.ctx.warnAt ? THEME.color.amber : THEME.color.muted
+
+  return (
+    <ui.Text key="ctx" mono color={color} backgroundColor={THEME.color.chipBg}>
+      {` ctx ${b.ctx}% `}
+    </ui.Text>
+  )
+}
+
+// The picture's own buttons: share, and the three heights. The terminal has no picture, so none of them.
+const controls = (ui: Ui, b: BandInput) => {
+  if (!b.hasArt) {
+    return null
+  }
+  const heights = [
+    ['full', '▣'],
+    ['room', '▭'],
+    ['line', '▬'],
+  ] as const
+
+  return (
+    <ui.Box key="controls" flexDirection="row" alignItems="center" gap={1}>
+      {b.columns >= ROOMY_COLUMNS && <ui.Button key="share" label="↗" dimColor onPress={b.acts.share} />}
+      {heights.map(([mode, glyph]) => (
+        <ui.Button key={`collapse-${mode}`} label={glyph} dimColor={b.mode !== mode} onPress={b.acts.collapse(mode)} />
+      ))}
+    </ui.Box>
+  )
+}
+
+// One slot for what is waiting to be taken: the chest in every height, or a finished quest while the
+// Quests tab, which has its own Claim button, is not the one open.
+const actionSlot = (ui: Ui, b: Pick<BandInput, 'acts' | 'mode' | 'open' | 'ready' | 'v'>, isGuest: boolean) => {
+  if (b.v.isChestReady) {
+    return <ui.Button key="chest" variant="primary" label="Open chest" onPress={b.acts.chest} />
+  }
+  const isClaimInBody = b.mode === 'full' && b.open === 'quests' && !isGuest
+  if (b.ready.length === 0 || isClaimInBody) {
+    return null
+  }
+
+  return (
+    <ui.Button
+      key="action-claim"
+      variant="primary"
+      label={`Claim +${b.ready.reduce((sum, quest) => sum + quest.reward, 0)}`}
+      onPress={b.acts.claim}
+    />
+  )
+}
+
+// The level, the title, the XP bar and its figure on the left; what is going on and what to press on the right.
+const headerRow = (ui: Ui, b: BandInput) => {
+  const isNarrow = b.columns < ROOMY_COLUMNS
+
+  return (
+    <ui.Box key="header" flexDirection="row" alignItems="center" gap={1} flexWrap={isNarrow ? 'wrap' : undefined}>
+      {!isNarrow && <ui.Text>{THEME.stage[b.stage.name]}</ui.Text>}
+      {levelPill(ui, b.v)}
+      {!isNarrow && (
+        <ui.Box flexShrink={1}>
+          <ui.Text color={b.isSky ? THEME.color.sky : undefined} dimColor={!b.isSky} wrap="truncate-end">
+            {b.label}
+          </ui.Text>
+        </ui.Box>
+      )}
+      {b.bar}
+      {!isNarrow && (
+        <ui.Text mono color={THEME.color.muted}>
+          {`${b.v.into}/${b.v.need}`}
+        </ui.Text>
+      )}
+      <ui.Box flexGrow={1} />
+      {statePill(ui, b)}
+      {pacePill(ui, b)}
+      {ctxPill(ui, b)}
+      {b.slot}
+      {controls(ui, b)}
+    </ui.Box>
+  )
+}
+
+// The 1-Line height: the same facts in one row, with the quests as a count since there are no tabs.
+const miniRow = (ui: Ui, b: BandInput) => {
+  const isNarrow = b.columns < ROOMY_COLUMNS
+  const quests = b.v.quests.filter(quest => quest.isClaimed).length
+  const pace = pacePill(ui, b)
+
+  return (
+    <ui.Box key="mini" flexDirection="row" alignItems="center" gap={1} flexWrap={isNarrow ? 'wrap' : undefined}>
+      {!isNarrow && <ui.Text>{THEME.stage[b.stage.name]}</ui.Text>}
+      {levelPill(ui, b.v)}
+      {b.bar}
+      {!isNarrow && (
+        <ui.Text mono color={THEME.color.muted}>
+          {`${b.v.into}/${b.v.need}`}
+        </ui.Text>
+      )}
+      {pace !== null && <ui.Text dimColor>·</ui.Text>}
+      {pace}
+      {!isNarrow && <ui.Text dimColor>{`· Quests ${quests}/${QUESTS_A_DAY}${b.ready.length > 0 ? ' ●' : ''} ·`}</ui.Text>}
+      {statePill(ui, b)}
+      {ctxPill(ui, b)}
+      <ui.Box flexGrow={1} />
+      {b.slot}
+      {controls(ui, b)}
+    </ui.Box>
+  )
+}
+
+// A segmented control: the open tab is the plain button and the others are dim. Counts are part of the label.
+const tabsRow = (ui: Ui, b: BandInput) => (
+  <ui.Box key="tabs" flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+    {tabLabels(b).map(([id, label]) => (
+      <ui.Button key={`tab-${id}`} label={label} dimColor={b.open !== id} onPress={b.acts.tab(id)} />
+    ))}
+    <ui.Box flexGrow={1} />
+    {b.columns >= ROOMY_COLUMNS && (
+      <ui.Text mono dimColor>
+        {`code-quest v${VERSION}`}
+      </ui.Text>
+    )}
+  </ui.Box>
+)
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     try {
       await $.command.register({
         name: 'quest',
         description: 'Code Quest: level, quests, badges, daily chest and the leaderboard',
-        argumentHint: '[quests | claim | chest | card | badges | ranks | room [code] | visit <code> | join <nickname> | leave | hide | show]',
+        argumentHint: '[quests | claim | chest | card | badges | ranks | full | room [code] | line | ctx [on|off] | visit <code> | join <nickname> | leave | hide | show]',
         immediate: true,
       })
       await refreshProfile($)
       await loadSeat($)
       await loadDecor($)
-      await loadLook($)
+      await loadCollapse($)
+      await loadCtx($)
       await loadFinds($)
       await loadSightings($)
       // A reload keeps the session's state: a prompt answered meanwhile must not leave the mark up.
@@ -1610,6 +1905,9 @@ export const register: Register = on => {
         now: await $.clock.now(),
       }
       await settle($, g => settleTool(g, outcome))
+      if ((await read($, game)).live.mood === 'cheer') {
+        restAfterCheer($)
+      }
       // A subagent's steps refresh the strip now and then; the main loop's Agent call at once,
       // as a background agent has just started and a foreground one has just finished.
       if (e.agentId !== undefined) {
@@ -1693,16 +1991,41 @@ export const register: Register = on => {
         return say(await join($, rest.join(' ')))
       case 'leave':
         return say(await leave($))
-      case 'quests':
-      case 'badges':
-      case 'ranks':
+      case 'full':
+      case 'line':
+        await setCollapse($, verb.toLowerCase() as Collapse)
+
+        return say(COLLAPSE_NOTES[verb.toLowerCase() as Collapse])
+      case 'ctx': {
+        const wanted = rest[0]?.toLowerCase()
+        if (wanted !== undefined && wanted !== 'on' && wanted !== 'off') {
+          return say('Use `/quest ctx`, `/quest ctx on` or `/quest ctx off`.')
+        }
+        const isShown = wanted === undefined ? !(await read($, isCtxShown)) : wanted === 'on'
+        await setCtx($, isShown)
+
+        return say(
+          isShown
+            ? 'The context pill is on: `ctx 24%` shows how full the context window is, on a wide band.'
+            : 'The context pill is off.',
+        )
+      }
       case 'room': {
-        if (verb.toLowerCase() === 'room' && rest[0]?.toLowerCase() === 'code') {
+        if (rest[0]?.toLowerCase() === 'code') {
           const { code } = await copyRoomCode($)
 
           return say(`Your room code: ${code}\nA friend visits it with /quest visit ${code}`)
         }
+        await setCollapse($, 'room')
+
+        return say(COLLAPSE_NOTES.room)
+      }
+      case 'quests':
+      case 'badges':
+      case 'ranks': {
         const wanted = verb.toLowerCase() as Tab
+        // A tab shows only in the Full band: it opens for this session, and the stored height stays.
+        await update($, collapse, () => 'full' as Collapse)
         await update($, tab, () => wanted)
         if (wanted === 'ranks' && (await read($, seat)) !== null) {
           await loadBoard($, 'week')
@@ -1721,7 +2044,7 @@ export const register: Register = on => {
     }
     const now = await $.clock.now()
     const v = viewOf(await read($, game), now)
-    const open = await read($, tab)
+    const mode = await read($, collapse)
     const said = await read($, note)
     const joined = await read($, seat)
     const isRoomy = e.props.bodyColumns >= 64
@@ -1750,10 +2073,14 @@ export const register: Register = on => {
     await read($, tick)
     const waitedOn = await read($, waitingOn)
     const live = (await read($, game)).live
+    // The Quests tab body has its own Claim button, and a chest that is ready again leaves the chest panel.
+    const tabNow = await read($, tab)
+    const shownTab = tabNow === 'chest' && v.isChestReady ? 'none' : tabNow
+    // Full opens the Room tab unless another is chosen; the terminal has no room, so there no tab is open until chosen.
+    const open: Tab = mode !== 'full' ? 'none' : shownTab === 'none' ? (hasArt ? 'room' : 'none') : shownTab
+    const showsScene = hasArt && (mode === 'room' || (mode === 'full' && (open === 'room' || guest !== null)))
     // A friend's room is shown as it stands at rest, every lantern lit for the visit.
-    // The terminal has no picture to show, so it always gets the summary.
-    const view = (await read($, look)) === 'summary' || !hasArt ? 'summary' : 'picture'
-    const scene = view === 'summary' ? '' : guest !== null ? sceneOf({
+    const scene = !showsScene ? '' : guest !== null ? sceneOf({
       level: guest.level,
       now,
       isWorking: false,
@@ -1796,26 +2123,41 @@ export const register: Register = on => {
       panel = (
         <Box flexDirection="column">
           {v.quests.map(quest => (
-            <Box key={quest.id} flexDirection="row" alignItems="center" gap={1}>
+            <Box
+              key={quest.id}
+              flexDirection="row"
+              alignItems="center"
+              gap={1}
+              borderStyle="round"
+              borderColor={quest.isClaimed ? THEME.color.success : THEME.color.line}
+              paddingX={1}
+            >
               <Box flexGrow={1}>
                 <Progress
                   label={quest.text}
                   value={quest.done}
                   max={quest.target}
                   valueText={`${quest.done}/${quest.target}`}
-                  color={quest.isClaimed ? '#7FB685' : '#E09F4B'}
+                  color={quest.isClaimed ? THEME.color.success : THEME.color.amber}
                 />
               </Box>
               {quest.isClaimed ? (
-                <Text color="success">✓ claimed</Text>
+                <Text color={THEME.color.success} backgroundColor={THEME.color.chipBg}>
+                  {' ✓ claimed '}
+                </Text>
               ) : quest.done >= quest.target ? (
-                <Text color="#E7B76B">ready</Text>
+                <Text bold color={THEME.color.amber} backgroundColor={THEME.color.rewardBg}>
+                  {' ready '}
+                </Text>
               ) : (
-                <Text dimColor>{`+${quest.reward} XP`}</Text>
+                <Text color={THEME.color.amber} backgroundColor={THEME.color.rewardBg}>
+                  {` +${quest.reward} XP `}
+                </Text>
               )}
             </Box>
           ))}
           <Box flexDirection="row" alignItems="center" gap={1}>
+            <Text>🛡</Text>
             <Box flexGrow={1}>
               <Text dimColor wrap="truncate-end">
                 {restLineOf(v)}
@@ -1830,7 +2172,7 @@ export const register: Register = on => {
                 onPress={guarded($, () => doClaim($))}
               />
             )}
-            <Button key="copy-card" label="Copy today’s card" onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
+            <Button key="copy-card" label="Copy today’s card" dimColor onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
           </Box>
         </Box>
       )
@@ -1956,17 +2298,16 @@ export const register: Register = on => {
               <Button
                 key={`decor-part-${item.slot}`}
                 label={item.label}
-                variant={item.slot === entry?.slot ? 'primary' : undefined}
                 dimColor={item.slot !== entry?.slot}
                 onPress={guarded($, () => update($, decorSlot, () => item.slot))}
               />
             ))}
             <Box flexGrow={1} />
-            <Button key="copy-room" label="Copy room code" onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
+            <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
             <Button
               key="visit-open"
               label={isAsking ? 'Cancel visit' : 'Visit a friend'}
-              dimColor={isAsking}
+              dimColor
               onPress={guarded($, () => update($, isVisitOpen, was => !was))}
             />
           </Box>
@@ -1995,8 +2336,7 @@ export const register: Register = on => {
                     <Button
                       key={`decor-${entry.slot}-${option.id}`}
                       label={isLocked ? `${option.name} · Lv ${option.level}` : isWorn ? `✓ ${option.name}` : option.name}
-                      variant={isWorn ? 'primary' : undefined}
-                      dimColor={isLocked}
+                      dimColor={!isWorn}
                       onPress={guarded($, () => pickDecor($, entry.slot, option.id, v.level))}
                     />
                   )
@@ -2011,7 +2351,7 @@ export const register: Register = on => {
       const found = findOf(await read($, chestFind))
       panel = !(await read($, isChestFresh)) ? (
         <Box flexDirection="row" alignItems="center" gap={1}>
-          <Text color="#E7B76B">{`Daily chest: +${won} XP`}</Text>
+          <Text color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
           {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`· ${findLine(found)}`}</Text>}
           <Box flexGrow={1} />
           <Button key="collection" label="Collection" onPress={guarded($, () => showTab($, 'badges'))} />
@@ -2020,7 +2360,7 @@ export const register: Register = on => {
         <Box flexDirection="row" alignItems="center" gap={2}>
           {art(chestSvg(won, found?.id), found === undefined ? `The chest held ${won} XP` : `The chest held ${won} XP and a ${found.name}`, 112, 84)}
           <Box flexDirection="column">
-            <Text bold color="#E7B76B">{`Daily chest: +${won} XP`}</Text>
+            <Text bold color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
             {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`and a ${findLine(found)}. It is on your shelf now.`}</Text>}
             <Text dimColor>A new chest waits on the sill tomorrow.</Text>
           </Box>
@@ -2033,7 +2373,7 @@ export const register: Register = on => {
       panel = (
         <Box flexDirection="row" alignItems="center" gap={1}>
           <Box flexGrow={1} flexShrink={1}>
-            <Text color="#8FB4D8" wrap="truncate-end">
+            <Text color={THEME.color.sky} wrap="truncate-end">
               {`Visiting a friend's room: ${roomWords(guest)}`}
             </Text>
           </Box>
@@ -2042,89 +2382,51 @@ export const register: Register = on => {
       )
     }
 
-    // One quiet line for the streak, the combo and today, beside the level: no new row.
-    const pace = [
-      v.streak > 0 ? `${v.streak}-day streak` : '',
-      v.combo >= 3 ? `combo ${v.combo}` : '',
-      isRoomy ? `+${v.todayXp} today` : '',
-    ]
-      .filter(part => part !== '')
-      .join(' · ')
-    // The way between the picture and the summary sits on the row of tabs.
-    const flip = hasArt ? (
-      <Button
-        key="view-toggle"
-        label={view === 'picture' ? 'Summary' : 'Picture'}
-        dimColor
-        onPress={guarded($, () => flipLook($))}
-      />
-    ) : null
-    const tabs = [
-      <Button
-        key="tab-quests"
-        label={ready.length > 0 ? `Quests ${doneCount}/3 ●` : `Quests ${doneCount}/3`}
-        variant={ready.length > 0 || open === 'quests' ? 'primary' : undefined}
-        dimColor={open !== 'quests' && ready.length === 0}
-        onPress={guarded($, () => showTab($, 'quests'))}
-      />,
-      <Button
-        key="tab-badges"
-        label={`Badges ${owned}/${BADGES.length}`}
-        variant={open === 'badges' ? 'primary' : undefined}
-        dimColor={open !== 'badges'}
-        onPress={guarded($, () => showTab($, 'badges'))}
-      />,
-      <Button
-        key="tab-room"
-        label="Room"
-        variant={open === 'room' ? 'primary' : undefined}
-        dimColor={open !== 'room'}
-        onPress={guarded($, () => showTab($, 'room'))}
-      />,
-      <Button
-        key="tab-ranks"
-        label="Ranks"
-        variant={open === 'ranks' ? 'primary' : undefined}
-        dimColor={open !== 'ranks'}
-        onPress={guarded($, () => showTab($, 'ranks'))}
-      />,
-      v.isChestReady ? <Button key="chest" variant="primary" label="Open chest" onPress={guarded($, () => doChest($))} /> : null,
-      flip,
-    ]
-    const status = (
-      <Box flexDirection="column" flexGrow={1} minWidth={30}>
-        <Box flexDirection="row" alignItems="center" gap={1}>
-          <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
-          {/* Today's sight wins over the title, and both cut short. */}
-          {isRoomy || hasArt ? (
-            <Box flexGrow={1} flexShrink={1}>
-              {hasArt && skyLine !== '' ? (
-                <Text color="#8FB4D8" wrap="truncate-end">
-                  {skyLine}
-                </Text>
-              ) : (
-                <Text dimColor wrap="truncate-end">
-                  {`${v.title} · ${stage.name}`}
-                </Text>
-              )}
-            </Box>
-          ) : (
-            <Box flexGrow={1} />
-          )}
-          {pace !== '' && <Text dimColor>{pace}</Text>}
-        </Box>
-        <Progress
-          label="XP"
-          value={v.into}
-          max={v.need}
-          valueText={`${v.into}/${v.need} to Lv ${v.level + 1}`}
-          color={hasArt ? '#E09F4B' : 'warning'}
-        />
-        <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
-          {tabs}
-        </Box>
-      </Box>
-    )
+    // The header, the tabs and the action slot are built from what the band knows, so each is tested alone.
+    const ui = $.ui.resolve(e)
+    const acts: Acts = {
+      chest: guarded($, async () => {
+        const won = await doChest($)
+        // Only the Full band has a tab to show the prize in; the others say it in the line beneath.
+        if (won !== null && mode !== 'full') {
+          await update($, note, () => `Daily chest: +${won.chest} XP`)
+        }
+      }),
+      claim: guarded($, () => doClaim($)),
+      collapse: height =>
+        guarded($, async () => {
+          await setCollapse($, height)
+          // The shorter heights have no tab to clear a note, and 1-Line must stay one row.
+          await update($, note, () => '')
+        }),
+      share: press => guarded($, () => pressCopyCard($, press.surface))(),
+      tab: target => guarded($, () => showTab($, target, !hasArt)),
+    }
+    const barWidth = mode === 'line' ? BAR_WIDTH_SMALL : BAR_WIDTH
+    const isSky = hasArt && skyLine !== ''
+    const band: BandInput = {
+      acts,
+      bar: hasArt ? (
+        art(xpBarSvg(v.into, v.need, barWidth, BAR_HEIGHT), `${v.into} of ${v.need} XP to Lv ${v.level + 1}`, barWidth, BAR_HEIGHT)
+      ) : (
+        <Text key="xp-bar" color={THEME.color.amber}>
+          {xpTextBar(v.into, v.need)}
+        </Text>
+      ),
+      columns: e.props.bodyColumns,
+      ctx: (await read($, isCtxShown)) ? await ctxPercent($) : null,
+      hasArt,
+      isSky,
+      label: isSky ? skyLine : `${v.title} · ${stage.name}`,
+      mode,
+      open,
+      owned,
+      ready,
+      slot: actionSlot(ui, { acts, mode, open, ready, v }, guest !== null),
+      stage,
+      state: agentStateOf(e.props.isWorking, live.mood, live.moodAt, now, waitedOn),
+      v,
+    }
 
     // The agents at work, one row each, only while there are any: no tab to open, nothing to press.
     const extra = team.rows.length - CREW_ROWS
@@ -2158,68 +2460,49 @@ export const register: Register = on => {
         </Box>
       )
 
-    // The strip keeps one height at any width. An open tab takes its place, so the band does not grow, except
-    // where the panel is about the room itself: the decor pickers and a friend's visit keep it in view.
-    const showsRoom = open === 'room' || guest !== null
+    // A panel sits in a round frame, except where its own rows are cards: the quests and the room's pickers.
+    const isFramed = open === 'badges' || open === 'ranks' || open === 'chest' || guest !== null
     const framed =
-      panel === null ? null : hasArt ? (
-        <Box flexDirection="column" borderStyle="round" borderColor="#39323F" paddingX={1}>
+      panel === null ? null : hasArt && isFramed ? (
+        <Box flexDirection="column" borderStyle="round" borderColor={THEME.color.line} paddingX={1}>
           {panel}
         </Box>
       ) : (
         panel
-      )
-    const top =
-      view === 'picture' ? (
-        <Box flexDirection="column">
-          <Box flexDirection="row" alignItems="center" gap={1}>
-            <Text bold color="#E0745A">{`Lv ${v.level}`}</Text>
-            <Text color="#E09F4B">{`${v.into}/${v.need} to Lv ${v.level + 1}`}</Text>
-            <Box flexGrow={1} flexShrink={1}>
-              <Text color={skyLine === '' ? undefined : '#8FB4D8'} dimColor={skyLine === ''} wrap="truncate-end">
-                {skyLine === '' ? `${v.title} · ${stage.name}` : skyLine}
-              </Text>
-            </Box>
-            {pace !== '' && <Text dimColor>{pace}</Text>}
-          </Box>
-          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
-            {tabs}
-          </Box>
-          {(framed === null || showsRoom) &&
-            art(
-              scene,
-              guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${stage.name} companion's room`,
-              undefined,
-              WIDE_HEIGHT,
-            )}
-          {framed}
-        </Box>
-      ) : (
-        status
       )
 
     // First in the band, on every surface: a tab may hide the strip, and the terminal has no picture.
     const waitRow =
       waitedOn === '' ? null : (
         <Box flexDirection="row" alignItems="center" gap={1}>
-          <Text bold color="#FFFFFF" backgroundColor="#D9534F">
+          <Text bold color={THEME.color.white} backgroundColor={THEME.color.danger}>
             {' ! '}
           </Text>
           <Box flexGrow={1} flexShrink={1}>
-            <Text bold color="#E5675A" wrap="truncate-end">
+            <Text bold color={THEME.color.dangerText} wrap="truncate-end">
               {waitLineOf(waitedOn)}
             </Text>
           </Box>
         </Box>
       )
 
+    // Full is the header, the tabs and the open tab; Room is the header and the room; 1-Line is one row.
+    // A friend's visit keeps the picture where there is one, and the way home in every height.
     return (
       <Box flexDirection="column">
         {waitRow}
-        {top}
+        {mode === 'line' ? miniRow(ui, band) : headerRow(ui, band)}
+        {mode === 'full' && tabsRow(ui, band)}
+        {showsScene &&
+          art(
+            scene,
+            guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${stage.name} companion's room`,
+            undefined,
+            WIDE_HEIGHT,
+          )}
+        {framed}
         {crewStrip}
-        {said !== '' && <Text color="#E7B76B">{said}</Text>}
-        {view === 'summary' && framed}
+        {said !== '' && <Text color={THEME.color.amber}>{said}</Text>}
       </Box>
     )
   })

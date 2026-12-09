@@ -5,6 +5,8 @@ import {
   DEFAULT_DECOR,
   FINDS,
   SIGHTINGS,
+  THEME,
+  VERSION,
   chestSvg,
   keepsakesOf,
   moonPhase,
@@ -16,6 +18,7 @@ import {
   skyEventOf,
   skyShownAt,
   visitorOf,
+  xpBarSvg,
 } from '../hooks/art'
 
 const BAND = {
@@ -92,6 +95,28 @@ const answered = (turnId: string) =>
 const typed = (args: string) =>
   ({ command: 'quest', args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 90 } }) as const
 
+// A store in memory that also says what was written, in order: what a session on an older version would find.
+const keepStore = (on: On, entries: Record<string, unknown>) => {
+  const rows = new Map(Object.entries(entries))
+  const written: string[] = []
+  on('store.get', (_, e) => ({ value: rows.get(e.key), version: 1 }))
+  on('store.set', (_, e) => {
+    rows.set(e.key, e.value)
+    written.push(`${e.key}=${String(e.value)}`)
+
+    return { value: { isSet: true, version: 1 } }
+  })
+  on('store.delete', (_, e) => ({ value: { isDeleted: rows.delete(e.key), version: 1 } }))
+  on('store.keys', () => ({ value: [...rows.keys()] }))
+
+  return { rows, written }
+}
+
+// The header's XP bar is an Svg too: the room is the tall one, a panel's picture is found by what it says.
+type Drawn = { findAll: (query: { type?: string }) => Promise<{ props: Record<string, unknown> }[]> }
+const roomOf = async (band: Drawn) => (await band.findAll({ type: 'Svg' })).find(svg => svg.props.height === THEME.room.height)
+const svgNamed = async (band: Drawn, alt: RegExp) => (await band.findAll({ type: 'Svg' })).find(svg => alt.test(String(svg.props.alt)))
+
 test('a commit, a green test and an edit level the band up on vscode', async ($, on) => {
   const placed: string[] = []
   engine(on, placed)
@@ -108,10 +133,10 @@ test('a commit, a green test and an edit level the band up on vscode', async ($,
 
   // 22 + 17 for the commit and the test, 4 for the edit, 5 for the turn, 3 badges of 25: 123 XP.
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect((await band.find({ type: 'Text', text: /^Lv 2$/ }))?.text).toBe('Lv 2')
-  expect(await band.find({ type: 'Text', text: /^23\/150 to Lv 3$/ })).toBeDefined()
-  expect(await band.find({ type: 'Svg' })).toBeDefined()
-  expect(await band.find({ type: 'Text', text: /1-day streak/ })).toBeDefined()
+  expect((await band.find({ type: 'Text', text: /^\s*Lv 2\s*$/ }))?.text).toBe(' Lv 2 ')
+  expect(await band.find({ type: 'Text', text: /^23\/150$/ })).toBeDefined()
+  expect(await roomOf(band)).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /🔥 1d/ })).toBeDefined()
   await band.unmount()
 
   expect(placed.length).toBe(1)
@@ -146,16 +171,16 @@ test('an errored or denied call goes back as the engine answered it, and breaks 
     await $.tool.call({ tool: 'Edit', file_path: `/f${i}.js`, old_string: 'a', new_string: 'b' })
   }
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await band.find({ type: 'Text', text: /combo 4/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^\s*x4\s*$/ })).toBeDefined()
 
   const errored = await $.tool.call({ tool: 'Bash', command: 'yarn test' })
   expect(errored).toMatchObject(failed)
   const denied = await $.tool.call({ tool: 'Read', file_path: '/x' })
   expect(denied.deny).toBe('no access')
 
-  expect(await band.find({ type: 'Text', text: /combo/ })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: /^\s*x\d+\s*$/ })).toBeUndefined()
   // The companion looks sad after the error.
-  expect((await band.find({ type: 'Svg' }))?.text ?? '').toBeDefined()
+  expect(await roomOf(band)).toBeDefined()
   await band.unmount()
 })
 
@@ -233,7 +258,7 @@ test('a v1 profile survives, and a fifth day in a row after midnight earns its b
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const before = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await before.find({ type: 'Text', text: /4-day streak/ })).toBeDefined()
+  expect(await before.find({ type: 'Text', text: /🔥 4d/ })).toBeDefined()
   await before.unmount()
 
   await $.turn.start({ text: 'late shift', turnId: 't1' })
@@ -261,16 +286,20 @@ test('every tab draws on every surface, and /quest hide silences everything but 
   })
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
-  for (const verb of ['', 'quests', 'badges', 'ranks', 'room', 'chest'] as const) {
-    if (verb !== '') {
-      await $.command.run(typed(verb))
-    }
-    for (const surface of SURFACES) {
-      const band = await $.ui.mount({ ...BAND, surface })
-      // drawn() rejects when the surface refuses the tree.
-      expect(await band.drawn()).toMatchObject({ type: 'Box' })
-      expect((await band.find({ type: 'Text', text: /^Lv 1$/ }))?.text).toBe('Lv 1')
-      await band.unmount()
+  // A tab verb opens Full for the session, so each pass sets the height again first.
+  for (const mode of ['full', 'room', 'line'] as const) {
+    for (const verb of ['', 'quests', 'badges', 'ranks', 'chest'] as const) {
+      await $.command.run(typed(mode))
+      if (verb !== '') {
+        await $.command.run(typed(verb))
+      }
+      for (const surface of SURFACES) {
+        const band = await $.ui.mount({ ...BAND, surface })
+        // drawn() rejects when the surface refuses the tree.
+        expect(await band.drawn()).toMatchObject({ type: 'Box' })
+        expect((await band.find({ type: 'Text', text: /^\s*Lv 1\s*$/ }))?.text).toBe(' Lv 1 ')
+        await band.unmount()
+      }
     }
   }
 
@@ -310,7 +339,7 @@ test('finished quests are claimed once from the band, and the daily chest opens 
   // One claim takes every finished quest, so the panel has one button for it.
   const claims = (await open.findAll({ type: 'Button' })).filter(button => /^Claim/.test(button.text ?? ''))
   expect(claims.length).toBe(1)
-  expect(await open.findAll({ type: 'Text', text: 'ready' })).toHaveLength(3)
+  expect(await open.findAll({ type: 'Text', text: /^\s*ready\s*$/ })).toHaveLength(3)
   await open.press({ key: 'claim' })
   await open.unmount()
 
@@ -379,7 +408,7 @@ test('nothing reaches the network before /quest join; after it only the shared n
   await $.command.run(typed('ranks'))
   const ranks = await $.ui.mount({ ...BAND, surface: 'vscode' })
   // The first three stand on the podium, their names drawn in it and read out in its words.
-  const podium = await ranks.find({ type: 'Svg' })
+  const podium = await svgNamed(ranks, /^Podium/)
   expect(String(podium?.props.source)).toContain('>Ayşe</text>')
   expect(String(podium?.props.alt)).toContain('Ayşe')
   expect(await ranks.find({ type: 'Text', text: /you: Harun/ })).toBeDefined()
@@ -417,7 +446,7 @@ test('the room tells the real time, types while Claude works, and keeps the chos
   expect(busy).toContain('f-work')
   expect(busy).toContain('class=\\"tap\\"')
 
-  await $.command.run(typed('room'))
+  // The Room tab is the one Full opens on.
   const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
   await room.press({ key: 'decor-part-mug' })
   await room.press({ key: 'decor-mug-tea' })
@@ -445,7 +474,6 @@ test('a slot with nothing else unlocked says at which level it opens', async ($,
   mock.clock(on, { now: new Date(2026, 11, 8, 10, 0).getTime() })
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
-  await $.command.run(typed('room'))
   const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(JSON.stringify(await room.drawn())).not.toContain('Plum · Lv')
   await room.press({ key: 'decor-part-computer' })
@@ -615,6 +643,9 @@ test('the badge wall shows what was earned, the three closest, and a count of th
   // VS Code may show the first frame and stop there: a medal that fades in from nothing would stay invisible.
   expect(drawn).toContain('@keyframes in{from{transform:scale(.8)}}')
   expect(drawn).not.toMatch(/\.m\{[^}]*both/)
+  expect(drawn).not.toMatch(/\.m\{[^}]*opacity:0/)
+  // 3 earned, 3 closest and one chip for the rest: seven cells of 64 px by one row of 72.
+  expect(drawn).toContain('viewBox=\\"0 0 448 72\\"')
   await wall.unmount()
 })
 
@@ -627,7 +658,7 @@ test('a missed day spends a banked rest day and the streak goes on, said once', 
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const before = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await before.find({ type: 'Text', text: /4-day streak/ })).toBeDefined()
+  expect(await before.find({ type: 'Text', text: /🔥 4d/ })).toBeDefined()
   await before.unmount()
   // Nothing is spent until today's work is saved.
   expect((await $.command.run(typed(''))).text).toContain('Rest days: 1 of 2')
@@ -655,7 +686,7 @@ test('a gap longer than the rest days starts the streak again and keeps them', a
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const before = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await before.find({ type: 'Text', text: /streak/ })).toBeUndefined()
+  expect(await before.find({ type: 'Text', text: /🔥/ })).toBeUndefined()
   await before.unmount()
 
   await $.turn.start({ text: 'go', turnId: 't1' })
@@ -799,7 +830,7 @@ test('agents at work show under the room and as helpers in it, and go when they 
   expect(await band.find({ type: 'Text', text: '3m' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: 'waiting · task a2' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: '+1 more at work · 1 done' })).toBeDefined()
-  const busy = await band.find({ type: 'Svg' })
+  const busy = await roomOf(band)
   expect(String(busy?.props.source).split('class="helper"').length - 1).toBe(3)
 
   // The minutes move while they work.
@@ -809,7 +840,7 @@ test('agents at work show under the room and as helpers in it, and go when they 
   agents = agents.map(agent => ({ ...agent, status: 'completed' as const, taskStatus: 'completed' as const }))
   await $.turn.complete({ ...answered('s1'), agentId: 'a1' })
   expect(await band.find({ type: 'Text', text: 'Reading the router' })).toBeUndefined()
-  const calm = await band.find({ type: 'Svg' })
+  const calm = await roomOf(band)
   expect(String(calm?.props.source)).not.toContain('class="helper"')
   await band.unmount()
 })
@@ -886,7 +917,6 @@ test('visiting a friend shows their room for this session only, and the next pro
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const mine = /Your room code: (cq1[0-9a-z]{12})/.exec((await $.command.run(typed('room code'))).text ?? '')?.[1]
   expect(mine).toBeDefined()
-  await $.command.run(typed('room'))
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await band.find({ type: 'Button', key: 'decor-part-wall' })).toBeDefined()
 
@@ -894,12 +924,12 @@ test('visiting a friend shows their room for this session only, and the next pro
   expect((await $.command.run(typed(`visit ${friend}`))).text).toContain("Visiting a friend's room: Drake · Holo panel · Cat · 2 keepsakes")
   expect(await band.find({ type: 'Text', text: /^Visiting a friend's room/ })).toBeDefined()
   expect(await band.find({ type: 'Button', key: 'decor-part-wall' })).toBeUndefined()
-  const away = await band.find({ type: 'Svg' })
+  const away = await roomOf(band)
   expect(String(away?.props.alt)).toContain("A friend's room")
 
   await band.press({ key: 'back-home' })
   expect(await band.find({ type: 'Text', text: /^Visiting/ })).toBeUndefined()
-  expect(String((await band.find({ type: 'Svg' }))?.props.alt)).toContain('The Lantern Nook')
+  expect(String((await roomOf(band))?.props.alt)).toContain('The Lantern Nook')
 
   // Pasted into the room panel's field, which opens on request, then the next prompt.
   expect(await band.find({ type: 'Input', key: 'visit-code' })).toBeUndefined()
@@ -972,43 +1002,100 @@ test('the band names the visitor on a quiet day and draws it on the sill', async
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await band.find({ type: 'Text', text: `${visitorOf(quiet ?? 0)?.name ?? ''} on the sill` })).toBeDefined()
-  expect(String((await band.find({ type: 'Svg' }))?.props.source)).toMatch(/class="(visitor|creep|hover)"/)
+  expect(String((await roomOf(band))?.props.source)).toMatch(/class="(visitor|creep|hover)"/)
   await band.unmount()
 })
 
-test('the band opens the way it was left: the summary or the picture, and the terminal has no picture', async ($, on) => {
+test('the band opens the way it was left: Full, Room or 1-Line, and an older store reads on', async ($, on) => {
   engine(on)
-  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1 }, look: 'summary' })
+  const { rows, written } = keepStore(on, { profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1 }, look: 'summary' })
   mock.clock(on, { now: new Date(2026, 11, 8, 10, 0).getTime() })
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
-  const summary = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  expect(await summary.find({ type: 'Svg' })).toBeUndefined()
-  expect((await summary.find({ type: 'Button', key: 'view-toggle' }))?.props.label).toBe('Picture')
-  await summary.press({ key: 'view-toggle' })
-  await summary.unmount()
+  // An older store that chose the summary opens the 1-Line band: no room, no tabs, the three heights to choose from.
+  const line = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await roomOf(line)).toBeUndefined()
+  expect(await line.find({ type: 'Button', key: 'tab-quests' })).toBeUndefined()
+  expect(await line.find({ type: 'Button', key: 'collapse-line' })).toBeDefined()
+  expect(await line.find({ type: 'Button', key: 'collapse-room' })).toBeDefined()
+  await line.press({ key: 'collapse-full' })
+  await line.unmount()
 
-  // A new session reads the choice back from the store: had the press not saved it, this would be the summary again.
+  // A new session reads the choice back from the store: had the press not saved it, this would be 1-Line again.
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
-
-  const picture = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  const strip = await picture.find({ type: 'Svg' })
+  const full = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const strip = await roomOf(full)
   expect(strip?.props.height).toBe(112)
   expect(String(strip?.props.source)).toContain('viewBox="-400 0 1200 96" width="1400" height="112" preserveAspectRatio="xMidYMid slice"')
   // The face on now is drawn at rest too, so a held frame never shows a faceless companion.
   expect(String(strip?.props.source)).toMatch(/\.f-idle\{opacity:1;/)
-  // An open tab takes the strip's place, and closing it brings the room back.
-  await picture.press({ key: 'tab-quests' })
-  expect(await picture.find({ type: 'Svg' })).toBeUndefined()
-  await picture.press({ key: 'tab-quests' })
-  expect(await picture.find({ type: 'Svg' })).toBeDefined()
-  expect((await picture.find({ type: 'Button', key: 'view-toggle' }))?.props.label).toBe('Summary')
-  await picture.unmount()
+  // An open tab takes the strip's place, and pressing the open tab again keeps it open.
+  await full.press({ key: 'tab-quests' })
+  expect(await roomOf(full)).toBeUndefined()
+  await full.press({ key: 'tab-quests' })
+  expect(await roomOf(full)).toBeUndefined()
+  expect(await full.find({ type: 'Button', key: 'claim' })).toBeUndefined()
+  await full.press({ key: 'tab-room' })
+  expect(await roomOf(full)).toBeDefined()
 
+  // Room is the header and the strip: no tabs, no pickers.
+  await full.press({ key: 'collapse-room' })
+  expect(String((await roomOf(full))?.props.source)).toContain('viewBox="-400 0 1200 96" width="1400" height="112"')
+  expect(await full.find({ type: 'Button', key: 'tab-room' })).toBeUndefined()
+  expect(await full.find({ type: 'Button', key: 'decor-part-wall' })).toBeUndefined()
+  expect(await full.find({ type: 'Text', text: /^\s*Lv 3\s*$/ })).toBeDefined()
+  await full.unmount()
+
+  // The way it was left is stored beside the older key, so a session on an older version follows.
+  expect(written.filter(entry => /^(collapse|look)=/.test(entry))).toEqual([
+    'collapse=full',
+    'look=picture',
+    'collapse=room',
+    'look=picture',
+  ])
+  await $.command.run(typed('line'))
+  expect(written.slice(-2)).toEqual(['collapse=line', 'look=summary'])
+  // The next session reads `collapse` first, whatever `look` says.
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const again = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await roomOf(again)).toBeUndefined()
+  expect(await again.find({ type: 'Button', key: 'tab-quests' })).toBeUndefined()
+  await again.unmount()
+
+  // A stored `collapse` wins over `look`, and a value that is neither reads as Full.
+  for (const [collapse, look] of [
+    ['full', 'summary'],
+    ['tall', 'junk'],
+  ] as const) {
+    rows.set('collapse', collapse)
+    rows.set('look', look)
+    const before = written.filter(entry => /^(collapse|look)=/.test(entry)).length
+    await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+    expect(await roomOf(band), `${collapse} over ${look}`).toBeDefined()
+    // Reading never writes.
+    expect(written.filter(entry => /^(collapse|look)=/.test(entry))).toHaveLength(before)
+    await band.unmount()
+  }
+
+  // The terminal has no picture and no collapse buttons, and follows /quest line and /quest full.
+  await $.command.run(typed('full'))
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
-  expect(await terminal.find({ type: 'Text', text: /^Lv 3$/ })).toBeDefined()
-  expect(await terminal.find({ type: 'Button', key: 'view-toggle' })).toBeUndefined()
+  expect(await terminal.find({ type: 'Text', text: /^\s*Lv 3\s*$/ })).toBeDefined()
+  expect(await terminal.find({ type: 'Svg' })).toBeUndefined()
+  expect(await terminal.find({ type: 'Button', key: 'collapse-full' })).toBeUndefined()
+  expect(await terminal.find({ type: 'Button', key: 'tab-quests' })).toBeDefined()
+  await $.command.run(typed('line'))
+  expect(await terminal.find({ type: 'Button', key: 'tab-quests' })).toBeUndefined()
+  expect(await terminal.find({ type: 'Text', text: /^\s*Lv 3\s*$/ })).toBeDefined()
+  await $.command.run(typed('full'))
+  expect(await terminal.find({ type: 'Button', key: 'tab-quests' })).toBeDefined()
+  // With no collapse buttons the terminal's open tab closes when pressed again.
+  await terminal.press({ key: 'tab-badges' })
+  expect(await terminal.find({ type: 'Text', text: /^Keepsakes / })).toBeDefined()
+  await terminal.press({ key: 'tab-badges' })
+  expect(await terminal.find({ type: 'Text', text: /^Keepsakes / })).toBeUndefined()
   await terminal.unmount()
 })
 
@@ -1033,7 +1120,7 @@ test('a permission prompt puts a red mark on the band until its call is answered
 
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await band.find({ type: 'Text', text: 'Claude needs your OK to use Bash' })).toBeDefined()
-  expect(String((await band.find({ type: 'Svg' }))?.props.source)).toContain('class="ask"')
+  expect(String((await roomOf(band))?.props.source)).toContain('class="ask"')
 
   // A read that finishes meanwhile is not the call the person is answering.
   await $.tool.call({ tool: 'Read', file_path: '/a.js' })
@@ -1041,7 +1128,7 @@ test('a permission prompt puts a red mark on the band until its call is answered
 
   await $.tool.call({ tool: 'Bash', command: 'rm -rf build' })
   expect(await band.find({ type: 'Text', text: /needs your OK/ })).toBeUndefined()
-  expect(String((await band.find({ type: 'Svg' }))?.props.source)).not.toContain('class="ask"')
+  expect(String((await roomOf(band))?.props.source)).not.toContain('class="ask"')
   await band.unmount()
 })
 
@@ -1095,4 +1182,250 @@ test('a question and a plan show the mark while they wait, on every surface', as
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await band.find({ type: 'Text', text: /^Claude/ })).toBeUndefined()
   await band.unmount()
+})
+
+const Idle = /^\s*● Idle\s*$/
+
+test('the state pill reads Idle, Coding, Done for six seconds, and Waiting while a prompt waits', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  const clock = mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+  on('classic.PermissionRequest', () => ({}))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const mount = (isWorking: boolean) => $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, isWorking } })
+  const idle = await mount(false)
+  expect(await idle.find({ type: 'Text', text: Idle })).toBeDefined()
+  await idle.unmount()
+  const busy = await mount(true)
+  expect(await busy.find({ type: 'Text', text: /^\s*● Coding\s*$/ })).toBeDefined()
+  await busy.unmount()
+
+  // A commit cheers the companion: Done, until six seconds have passed. Nothing else redraws the band then.
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m "fix"' })
+  const band = await mount(false)
+  expect(await band.find({ type: 'Text', text: /^\s*● Done\s*$/ })).toBeDefined()
+  await clock.advance(5000)
+  expect(await band.find({ type: 'Text', text: /^\s*● Done\s*$/ })).toBeDefined()
+  await clock.advance(2000)
+  expect(await band.find({ type: 'Text', text: Idle })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /Done/ })).toBeUndefined()
+
+  // A waiting prompt wins over everything, in the danger colour.
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' } })
+  const waiting = await band.find({ type: 'Text', text: /^\s*● Waiting\s*$/ })
+  expect(waiting?.props.backgroundColor).toBe(THEME.color.danger)
+  await band.unmount()
+})
+
+test('the action slot holds the chest in every height, and a claim only while the Quests body is shut', async ($, on) => {
+  engine(on)
+  const full = { turns: 99, tools: 99, edits: 99, tests: 99, commits: 99, pushes: 99, prs: 99, builds: 99 }
+  const profile = { xp: 1000, day: '2026-12-08', todayXp: 999, streak: 1, bestStreak: 1, counts: full, today: full, todayCombo: 99, badges: [] }
+  mock.store(on, { profile })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const claims = async (band: Pick<Parameters<typeof roomOf>[0], 'findAll'>) =>
+    (await band.findAll({ type: 'Button' })).filter(button => /^Claim/.test(String((button.props as { label?: string }).label ?? '')))
+  // Both wait: the chest takes the slot, and the Quests tab has the claim.
+  for (const mode of ['full', 'room', 'line'] as const) {
+    await $.command.run(typed(mode))
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+    expect(await band.find({ type: 'Button', key: 'chest' })).toBeDefined()
+    expect(await band.find({ type: 'Button', key: 'action-claim' })).toBeUndefined()
+    await band.unmount()
+  }
+  await $.command.run(typed('chest'))
+
+  for (const mode of ['full', 'room', 'line'] as const) {
+    await $.command.run(typed(mode))
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+    expect(await band.find({ type: 'Button', key: 'chest' })).toBeUndefined()
+    expect((await band.find({ type: 'Button', key: 'action-claim' }))?.props.label).toMatch(/^Claim \+\d+$/)
+    expect(await claims(band)).toHaveLength(1)
+    if (mode === 'full') {
+      // The Quests body has its own Claim; a second one beside it would be the same press twice.
+      await band.press({ key: 'tab-quests' })
+      expect(await band.find({ type: 'Button', key: 'action-claim' })).toBeUndefined()
+      expect(await claims(band)).toHaveLength(1)
+      expect(await band.find({ type: 'Button', key: 'claim' })).toBeDefined()
+      await band.press({ key: 'tab-room' })
+    }
+    await band.unmount()
+  }
+})
+
+test('the context pill is off until asked, shows the percent on a wide band, and is kept for next time', async ($, on) => {
+  engine(on)
+  let percent: number | undefined = 24
+  const { written } = keepStore(on, { profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1 } })
+  mock.clock(on, { now: NOW })
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, tokens: 48000, percent }, rateLimits: [] } }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const wide = (columns: number) => $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+  const ctx = /^\s*ctx \d+%\s*$/
+  const off = await wide(120)
+  expect(await off.find({ type: 'Text', text: ctx })).toBeUndefined()
+  await off.unmount()
+
+  expect((await $.command.run(typed('ctx on'))).text).toContain('on')
+  expect(written).toContain('ctx=true')
+  const on120 = await wide(120)
+  expect((await on120.find({ type: 'Text', text: ctx }))?.text).toBe(' ctx 24% ')
+  await on120.unmount()
+  // Under 100 columns the pill makes room.
+  const narrow = await wide(90)
+  expect(await narrow.find({ type: 'Text', text: ctx })).toBeUndefined()
+  await narrow.unmount()
+
+  // Amber from 70, red from 90; no reading, no pill.
+  const band = await wide(120)
+  percent = 75
+  await $.command.run(typed('ctx on'))
+  expect((await band.find({ type: 'Text', text: ctx }))?.props.color).toBe(THEME.color.amber)
+  percent = 95
+  await $.command.run(typed('ctx on'))
+  expect((await band.find({ type: 'Text', text: ctx }))?.props.color).toBe(THEME.color.danger)
+  percent = undefined
+  await $.command.run(typed('ctx on'))
+  expect(await band.find({ type: 'Text', text: ctx })).toBeUndefined()
+  await band.unmount()
+
+  // The bare verb toggles, and a word it does not know changes nothing.
+  percent = 24
+  expect((await $.command.run(typed('ctx'))).text).toContain('off')
+  expect(written.at(-1)).toBe('ctx=false')
+  expect((await $.command.run(typed('ctx maybe'))).text).toContain('/quest ctx on')
+  expect(written.at(-1)).toBe('ctx=false')
+  expect((await $.command.run(typed('ctx'))).text).toContain('on')
+  expect(written.at(-1)).toBe('ctx=true')
+})
+
+test('a tab verb opens the Full band for this session and leaves the stored height alone', async ($, on) => {
+  engine(on)
+  const { written } = keepStore(on, { profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1 }, collapse: 'line', look: 'summary' })
+  mock.clock(on, { now: NOW })
+  on('ui.copy', () => ({ value: { isCopied: false, reason: 'no-clipboard' as const } }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Button', key: 'tab-badges' })).toBeUndefined()
+  await $.command.run(typed('badges'))
+  expect(await band.find({ type: 'Button', key: 'tab-badges' })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^Keepsakes / })).toBeDefined()
+  await band.unmount()
+  expect(written.filter(entry => /^(collapse|look)=/.test(entry))).toEqual([])
+
+  // The next session opens the way it was left.
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const next = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await next.find({ type: 'Button', key: 'tab-badges' })).toBeUndefined()
+  await next.unmount()
+
+  // `room code` still prints the code, and `room` alone is the height.
+  expect((await $.command.run(typed('room code'))).text).toContain('Your room code: cq1')
+  expect(written.filter(entry => /^(collapse|look)=/.test(entry))).toEqual([])
+  await $.command.run(typed('room'))
+  expect(written.slice(-2)).toEqual(['collapse=room', 'look=picture'])
+})
+
+test('the XP bar is a still picture of its size, the theme colours are hex, and the version label is the one in the code', async ($, on) => {
+  for (const [into, need, width, height] of [
+    [0, 100, 112, 8],
+    [50, 200, 64, 8],
+    [350, 350, 112, 8],
+  ] as const) {
+    const bar = xpBarSvg(into, need, width, height)
+    expect(bar).toContain(`width="${width}" height="${height}"`)
+    expect(bar).toContain(`viewBox="0 0 ${width} ${height}"`)
+    expect(bar).not.toContain('animation')
+    expect(bar).not.toContain('<style')
+    expect(bar).not.toContain('class=')
+  }
+  const hexes = [...Object.values(THEME.color).flat(), ...Object.values(THEME.swatch)]
+  for (const hex of hexes) {
+    expect(hex).toMatch(/^#[0-9A-F]{6}$/)
+  }
+
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  // The number is also the one in .claude-plugin/plugin.json, which a test cannot read: bump them together.
+  expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/)
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await band.find({ type: 'Text', text: `code-quest v${VERSION}` })).toBeDefined()
+  await band.unmount()
+})
+
+// What a drawn tree takes in height, counted by type: a row of text, a picture at its own height, a border one more row.
+type Node = { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+const heightOf = (node: unknown): number => {
+  if (typeof node !== 'object' || node === null) {
+    return 0
+  }
+  const { type, props = {}, children = [] } = node as Node
+  if (type === 'Svg') {
+    return Number(props.height ?? 0)
+  }
+  if (type === 'Text' || type === 'Button' || type === 'Input') {
+    return THEME.band.row
+  }
+  const heights = children.map(heightOf)
+  const inner = props.flexDirection === 'row' ? Math.max(0, ...heights) : heights.reduce((sum, h) => sum + h, 0)
+
+  return inner + (props.borderStyle === undefined ? 0 : THEME.band.row)
+}
+
+test('no height and no tab grows past the band budget, and every picture stays under the drawing limit', async ($, on) => {
+  engine(on)
+  const full = { turns: 99, tools: 99, edits: 99, tests: 99, commits: 99, pushes: 99, prs: 99, builds: 99 }
+  mock.store(on, {
+    profile: { xp: 1000, day: '2026-12-08', todayXp: 999, streak: 9, bestStreak: 9, counts: full, today: full, todayCombo: 99, badges: ['first-step', 'night-owl'] },
+    player: { id: 'p-1', name: 'Harun', token: 'a'.repeat(64) },
+  })
+  mock.clock(on, { now: NOW })
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, tokens: 48000, percent: 24 }, rateLimits: [] } }))
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('ctx on'))
+  const seen: string[] = []
+  for (const [mode, tab] of [
+    ['full', ''],
+    ['full', 'quests'],
+    ['full', 'badges'],
+    ['full', 'ranks'],
+    ['full', 'chest'],
+    ['room', ''],
+    ['line', ''],
+  ] as const) {
+    await $.command.run(typed(mode))
+    if (tab !== '') {
+      await $.command.run(typed(tab))
+    }
+    for (const columns of [48, 90, 120]) {
+      const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+      const used = heightOf(await band.drawn())
+      seen.push(`${mode}/${tab}/${columns}: ${used}`)
+      expect(used, `${mode} ${tab} at ${columns} columns`).toBeLessThan(THEME.band.budget)
+      for (const svg of await band.findAll({ type: 'Svg' })) {
+        expect(String(svg.props.source).length).toBeLessThan(131072)
+      }
+      await band.unmount()
+    }
+  }
+  expect(seen).toHaveLength(21)
+
+  // Pressed, not typed: a note left by an earlier press must not give 1-Line a second row.
+  await $.command.run(typed('full'))
+  const pressed = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await pressed.press({ key: 'share' })
+  await pressed.press({ key: 'collapse-line' })
+  expect(heightOf(await pressed.drawn())).toBe(THEME.band.row)
+  await pressed.unmount()
 })

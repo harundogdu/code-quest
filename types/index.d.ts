@@ -50,9 +50,13 @@ export type Game = { profile: Profile; live: Live }
 
 export type Recap = { xp: number; levelUp: number; badges: string[]; chest: number }
 
+/** `'none'` is the Room tab while the band is Full, and no tab in Room and 1-Line. */
 export type Tab = 'none' | 'quests' | 'badges' | 'ranks' | 'chest' | 'room'
 
-/** How the band shows itself beside the editor: the room picture, or the level and tabs alone. */
+/** How tall the band is: header, tabs and room; header and room alone; or one row. */
+export type Collapse = 'full' | 'room' | 'line'
+
+/** @deprecated Only read to carry an older choice over: `summary` reads as `line`, `picture` as `full`. */
 export type Look = 'picture' | 'summary'
 
 export type Period = 'week' | 'all'
@@ -77,7 +81,8 @@ declare module 'claude-code' {
       word: string
       isHidden: boolean
       tab: Tab
-      look: Look
+      collapse: Collapse
+      isCtxShown: boolean
       chestWin: number
       chestFind: string
       isChestFresh: boolean
