@@ -47,7 +47,7 @@ what the new one saved.
   taken, Open chest or Claim when a quest is finished, sits at the end of the switch's row. In a panel about 100
   columns wide or more (more while a chest or a Claim button is waiting) the title shares a row with the pills and the
   switch; narrower, they take a row of their own, or two below about 70 columns, and under 40 columns the three
-  labels shrink to ▣ ▭ ▬. The tab row shows the version when it has the room. In the desktop app and VS Code it comes in three heights, chosen
+  labels shrink to ▣ ▭ ▬. In the desktop app and VS Code it comes in three heights, chosen
   with the switch or with a command, and it opens the way you left it:
   - **Full** is the header, the tabs (Room, Quests, Badges, Ranks) and the open tab, which is the Room unless you
     pick another. A tab you press stays open; pressing it again does not close it. Room and a friend's visit show the
@@ -77,8 +77,8 @@ what the new one saved.
   tool, a red ! heads the band and pulses over your companion. It goes as soon as you answer.
 - **The room.**
   - It reacts to what the agent is doing, with still signals and slow movement. While it edits, the screen lights up
-    with code lines and a cyan light, two snippets float above the desk and the companion steps aside so the keyboard
-    shows (the title reads `Sprout is typing`). While a test command runs, the screen shows test rows, two lights
+    with code lines and a cyan light, two snippets float above the companion and its paws tap on the laptop (the title
+    reads `Sprout is typing`). While a test command runs, the screen shows test rows, two lights
     glow green and amber, and the companion leans in (`Sprout is testing`). When a turn ends in an answer, the
     companion cheers for six seconds with one jump and a burst of confetti that then rests where it fell. When your
     level goes up, one ring of light leaves the companion.
@@ -86,8 +86,12 @@ what the new one saved.
     kept for next time; `/quest calm on` and `/quest calm off` set it.
   - The window follows your local time: dawn, midday sun, dusk, then a night sky with stars.
   - A clock on the right-hand wall tells the real time.
-  - Lanterns light up for the badges you earn, flowers bloom for finished quests, and a chest waits on the desk.
-  - In December the lanterns turn red and green, snow falls outside the window and your companion wears a scarf,
+  - The room is a flat one: a wall, a string of lights, a shelf, a pennant with your level, a floor lamp, your companion
+    on a low stand, a laptop on the floor, a window with a sill, a mug and a plant, all standing on one floor line.
+    It is drawn at the panel's width, at most 150 px tall, and the wall runs on past both sides of a wider panel.
+  - A bulb on the string lights up for each badge you earn, flowers bloom on the sill for finished quests, and a chest
+    waits on the floor.
+  - In December the bulbs turn red and green, snow falls outside the window and your companion wears a scarf,
     until Twelfth Night.
 - **The sky.** Everyone's window shows the same sky on the same date, so there is something to mention to friends.
   - The moon follows its real phase, to within a day, and the yearly meteor showers (Perseids, Geminids and the
@@ -107,8 +111,9 @@ what the new one saved.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - On the Room tab of the Full band the parts (companion, wall, desk, computer, light, drink, plant, pet and view) are
-    always under the room, with the Copy room code and Visit a friend buttons at their end. Pressing a part opens its
+  - On the Room tab of the Full band the parts (avatar, wall, desk, computer, light, drink, plant, pet and view) are
+    always under the room, with the Copy room code button at the end of the row; Visit a friend sits at the end of the
+    tab row. The desk has no desk any more: it tints the shelf, the companion's stand and the floor. Pressing a part opens its
     choices in a row under them (the worn one has a check, a locked one shows the level it opens at); pressing it again
     closes them. Nothing is open at the start of a session.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
@@ -138,7 +143,7 @@ what the new one saved.
   your room beside your badge keepsakes, and the badges panel shows the whole collection.
 - **Agents at work.** While Claude runs subagents or teammates, a strip under the room lists each one: its type,
   its latest progress line and how many minutes it has been at work, with a count of the finished ones. A little
-  helper bot stands on the desk for each, up to three. The strip goes away when they are done. Agents started by a
+  helper bot stands on the floor by the laptop for each, up to three. The strip goes away when they are done. Agents started by a
   workflow are not listed, because Claude Code does not report them to plugins.
 
 ## How XP works

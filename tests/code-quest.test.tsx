@@ -19,6 +19,7 @@ import {
   readRoomCode,
   relicsSvg,
   roomCodeOf,
+  roomSizeOf,
   shareCardSvg,
   sightingsAt,
   skyEventOf,
@@ -149,7 +150,7 @@ const keepStore = (on: On, entries: Record<string, unknown>) => {
 
 // The header's XP bar is an Svg too: the room is the tall one, a panel's picture is found by what it says.
 type Drawn = { findAll: (query: { type?: string }) => Promise<{ props: Record<string, unknown> }[]> }
-const roomOf = async (band: Drawn) => (await band.findAll({ type: 'Svg' })).find(svg => svg.props.height === THEME.room.height)
+const roomOf = async (band: Drawn) => (await band.findAll({ type: 'Svg' })).find(svg => /Lantern Nook|A friend's room/.test(String(svg.props.alt)))
 const svgNamed = async (band: Drawn, alt: RegExp) => (await band.findAll({ type: 'Svg' })).find(svg => alt.test(String(svg.props.alt)))
 
 test('a commit, a green test and an edit level the band up on vscode', async ($, on) => {
@@ -746,7 +747,7 @@ test('every Svg text is 11 px or more as drawn at four widths, and reads on both
         await band.press({ key: 'filter-relics' })
       }
       for (const svg of await band.findAll({ type: 'Svg' })) {
-        if (svg.props.height === THEME.room.height || svg.props.height === 8) {
+        if (/Lantern Nook|A friend's room/.test(String(svg.props.alt)) || svg.props.height === 8) {
           continue
         }
         const source = String(svg.props.source)
@@ -992,7 +993,7 @@ test('a full collection gets no more finds, and the shelf mixes finds with badge
 
   // Six badge keepsakes and ten finds: the three newest finds and three keepsakes.
   const room = roomAt(new Date(2026, 6, 15, 21, 0))
-  expect(room.split('scale(.67)').length - 1).toBe(3)
+  expect(room.split('scale(0.8) ').length - 1).toBe(3)
   expect(chestSvg(20, 'egg')).toContain('class="found"')
   expect(chestSvg(20)).not.toContain('class="found"')
 })
@@ -1262,8 +1263,9 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const full = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const strip = await roomOf(full)
-  expect(strip?.props.height).toBe(144)
-  expect(String(strip?.props.source)).toContain('viewBox="-400 0 1200 96" width="1800" height="144" preserveAspectRatio="xMidYMid slice"')
+  // 90 columns are 675 px: past what the 150 px cap allows, so the picture is wider than the canvas and runs on to both sides.
+  expect(strip?.props.height).toBe(150)
+  expect(String(strip?.props.source)).toContain('viewBox="-11.25 0 742.50 165" width="675" height="150" preserveAspectRatio="xMidYMid slice"')
   // The face on now is drawn at rest too, so a held frame never shows a faceless companion.
   expect(String(strip?.props.source)).toMatch(/\.f-idle\{opacity:1;/)
   // An open tab takes the strip's place, and pressing the open tab again keeps it open.
@@ -1277,7 +1279,7 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
 
   // Room is the header and the strip: no tabs, no pickers.
   await full.press({ key: 'collapse-room' })
-  expect(String((await roomOf(full))?.props.source)).toContain('viewBox="-400 0 1200 96" width="1800" height="144"')
+  expect(String((await roomOf(full))?.props.source)).toContain('viewBox="-11.25 0 742.50 165" width="675" height="150"')
   expect(await full.find({ type: 'Button', key: 'tab-room' })).toBeUndefined()
   expect(await full.find({ type: 'Button', key: 'decor-part-wall' })).toBeUndefined()
   expect(await full.find({ type: 'Text', text: /^\s*Lv 3\s*$/ })).toBeDefined()
@@ -1588,7 +1590,7 @@ test('a tab verb opens the Full band for this session and leaves the stored heig
   expect(written.slice(-2)).toEqual(['collapse=room', 'look=picture'])
 })
 
-test('the XP bar is a still picture of its size, the theme colours are hex, and the version label is the one in the code', async ($, on) => {
+test('the XP bar is a still picture of its size, the theme colours are hex, and the tab row carries no version label', async ($, on) => {
   for (const [into, need, width, height] of [
     [0, 100, 112, 8],
     [50, 200, 64, 8],
@@ -1613,10 +1615,10 @@ test('the XP bar is a still picture of its size, the theme colours are hex, and 
   // The number is also the one in .claude-plugin/plugin.json, which a test cannot read: bump them together.
   expect(VERSION).toMatch(/^\d+\.\d+\.\d+$/)
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  // The tab row ends with the version on every tab.
-  expect(await band.find({ type: 'Text', text: `code-quest v${VERSION}` })).toBeDefined()
+  // The tab row is the tabs and nothing else: no version text on any tab. The terminal's row keeps it.
+  expect(await band.find({ type: 'Text', text: `code-quest v${VERSION}` })).toBeUndefined()
   await band.press({ key: 'tab-quests' })
-  expect(await band.find({ type: 'Text', text: `code-quest v${VERSION}` })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: `code-quest v${VERSION}` })).toBeUndefined()
   await band.unmount()
 })
 
@@ -2109,12 +2111,30 @@ test('the Room tab always shows the parts, a part opens its choices and pressing
   expect(await labelOf('customize')).toBeUndefined()
   expect(await labelOf('copy-room')).toBe('Copy room code')
   expect(await labelOf('visit-open')).toBe('Visit a friend')
-  const names = ['Companion', 'Wall', 'Desk', 'Computer', 'Light', 'Drink', 'Plant', 'Pet', 'View']
+  const names = ['Avatar', 'Wall', 'Desk', 'Computer', 'Light', 'Drink', 'Plant', 'Pet', 'View']
   for (const [i, slot] of DECOR.entries()) {
     expect(await labelOf(`decor-part-${slot.slot}`)).toBe(names[i])
     expect(await isDim(`decor-part-${slot.slot}`), slot.slot).toBe(true)
   }
   expect(await choices()).toEqual([])
+  // The parts are one Box and the room code another, spread to the two ends of one row; the way into a friend's room is
+  // at the end of the tab row, since the parts row has no room for it.
+  const keysIn = (node: unknown): string[] => {
+    const { props = {}, children = [] } = node as Node
+    return [...(props.key === undefined ? [] : [String(props.key)]), ...children.flatMap(keysIn)]
+  }
+  const spread = (function find(node: unknown): Node | undefined {
+    const { props = {}, children = [] } = node as Node
+    return props.justifyContent === 'space-between' ? (node as Node) : children.map(find).find(item => item !== undefined)
+  })(await band.drawn())
+  expect(keysIn(spread?.children?.[0]).filter(key => key.startsWith('decor-part-'))).toHaveLength(DECOR.length)
+  expect(keysIn(spread?.children?.[1])).toEqual(['copy-room'])
+  expect(keysIn(spread).includes('visit-open')).toBe(false)
+  const tabs = (function find(node: unknown): Node | undefined {
+    const { props = {}, children = [] } = node as Node
+    return props.key === 'tabs' ? (node as Node) : children.map(find).find(item => item !== undefined)
+  })(await band.drawn())
+  expect(keysIn(tabs).at(-1)).toBe('visit-open')
 
   // A part opens its choices under the parts and is the plain Button; the worn one has a check, a locked one its level.
   await band.press({ key: 'decor-part-species' })
@@ -2557,51 +2577,53 @@ test('the room in characters is four rows of sixteen cells for every stage, stat
 
 // ---------------------------------------------------------------- Phase 2b: companions and views
 
-// What 0.17.0 drew for each of the states in `golden.ts`, in UTC. The default companion and view must give these again.
-const DRAWN_BY_0_17: Record<string, string> = {
-  'lv1 h3': '11b0f425',
-  'lv4 h3': '11b0f425',
-  'lv5 h3': '2507a0e9',
-  'lv12 h3': '8f2142f2',
-  'lv21 h3': '427c7754',
-  'lv30 h3': 'a1ae28ae',
-  'lv1 h9': '11b0f425',
-  'lv4 h9': '11b0f425',
-  'lv5 h9': '2507a0e9',
-  'lv12 h9': '8f2142f2',
-  'lv21 h9': '427c7754',
-  'lv30 h9': 'a1ae28ae',
-  'lv1 h14': '11b0f425',
-  'lv4 h14': '11b0f425',
-  'lv5 h14': '2507a0e9',
-  'lv12 h14': '8f2142f2',
-  'lv21 h14': '427c7754',
-  'lv30 h14': 'a1ae28ae',
-  'lv1 h20': '11b0f425',
-  'lv4 h20': '11b0f425',
-  'lv5 h20': '2507a0e9',
-  'lv12 h20': '8f2142f2',
-  'lv21 h20': '427c7754',
-  'lv30 h20': 'a1ae28ae',
-  'coding': '7be549ae',
-  'testing': '6b5f7185',
-  'done': '898c6567',
-  'sad': 'f012d70e',
-  'waiting': '0267a746',
-  'calm': '1932abde',
-  'ring': 'f48d0a1e',
-  'wide': '9fbf62f5',
-  'wide night winter': 'df77069d',
-  'asleep': '168a5235',
-  'helpers': '13517685',
-  'visitor robin': '22f175cf',
-  'visitor snail': 'bd7bfa40',
-  'visitor hedgehog': '90b1628d',
-  'visitor butterfly': '97c5a5fe',
-  'dual paper cat': 'ffc280ef',
-  'crt neon fish': '1ea02b46',
-  'holo lava': '9ce56abf',
-  'monitor candle': '4308c2b6',
+// What 0.20.0 draws for each of the states in `golden.ts`, in UTC: the room drawn on the reference's canvas. The default
+// companion and view must give these again, so a new species or view can never alter an existing room. The podium and the
+// share card are the 0.17.0 ones, untouched.
+const DRAWN_BY_0_20: Record<string, string> = {
+  'lv1 h3': '51a7b6d5',
+  'lv4 h3': '397a7284',
+  'lv5 h3': 'ce8798cd',
+  'lv12 h3': '37df191c',
+  'lv21 h3': '664ad546',
+  'lv30 h3': '5277e44b',
+  'lv1 h9': '51a7b6d5',
+  'lv4 h9': '397a7284',
+  'lv5 h9': 'ce8798cd',
+  'lv12 h9': '37df191c',
+  'lv21 h9': '664ad546',
+  'lv30 h9': '5277e44b',
+  'lv1 h14': '51a7b6d5',
+  'lv4 h14': '397a7284',
+  'lv5 h14': 'ce8798cd',
+  'lv12 h14': '37df191c',
+  'lv21 h14': '664ad546',
+  'lv30 h14': '5277e44b',
+  'lv1 h20': '51a7b6d5',
+  'lv4 h20': '397a7284',
+  'lv5 h20': 'ce8798cd',
+  'lv12 h20': '37df191c',
+  'lv21 h20': '664ad546',
+  'lv30 h20': '5277e44b',
+  'coding': '9476cc52',
+  'testing': '3fc71d67',
+  'done': '4ef2add7',
+  'sad': '74463696',
+  'waiting': 'fe23aae8',
+  'calm': '3e39a482',
+  'ring': '6f97985e',
+  'wide': 'f93f4102',
+  'wide night winter': 'e08f55d0',
+  'asleep': '02c96c13',
+  'helpers': '1eb80dc5',
+  'visitor robin': '9731306a',
+  'visitor snail': '2e9a4da5',
+  'visitor hedgehog': 'da098174',
+  'visitor butterfly': 'e88622bf',
+  'dual paper cat': '5841f678',
+  'crt neon fish': 'a3fc880a',
+  'holo lava': '692f9e3d',
+  'monitor candle': 'cf6fad7d',
   'podium three': 'a8d839ce',
   'podium alone': 'db54e560',
   'podium plain': 'cc6734c0',
@@ -2610,7 +2632,7 @@ const DRAWN_BY_0_17: Record<string, string> = {
   'card egg': '6de8867c',
 }
 
-test('with the classic companion and the hills, every room, the podium and the share card are what 0.17.0 drew', () => {
+test('with the classic companion and the hills, every room is what 0.20.0 draws, and the podium and the share card are what 0.17.0 drew', () => {
   const seen: Record<string, string> = {}
   for (const [name, nook, part] of GOLDEN) {
     seen[name] = hashOf(steadyOf(nookSvg({ ...nook, decor: { ...DEFAULT_DECOR, ...part } })))
@@ -2621,9 +2643,77 @@ test('with the classic companion and the hills, every room, the podium and the s
   for (const [name, card] of CARDS) {
     seen[name] = hashOf(shareCardSvg(card))
   }
-  expect(seen).toEqual(DRAWN_BY_0_17)
+  expect(seen).toEqual(DRAWN_BY_0_20)
   // Naming the defaults is the same as leaving the new slots out.
   expect(shareCardSvg({ ...CARDS[0]![1], species: 'classic' })).toBe(shareCardSvg(CARDS[0]![1]))
+})
+
+test('the room is the reference\'s canvas at the slot\'s width, at most 150 px tall, and nothing of the canvas is cut below the cap', () => {
+  const sizes = [48, 55, 61, 90, 101, 120].map(columns => roomSizeOf(columns * THEME.px.cell))
+  expect(sizes.map(size => size.height)).toEqual([82, 94, 104, 150, 150, 150])
+  // Below the cap the whole 720-unit canvas is in the picture; past it the wall, the seams, the floor and the string run
+  // on to both sides, so the picture is wider than the canvas and its objects stay where they were.
+  expect(sizes.slice(0, 3).every(size => size.span < 727 && size.span >= 720)).toBe(true)
+  expect(sizes.slice(3).map(size => Math.round(size.span))).toEqual([743, 834, 990])
+  const at = new Date(2026, 5, 12, 14, 0)
+  for (const [columns, size] of [48, 55, 61, 90, 101, 120].map((c, i) => [c, sizes[i]] as const)) {
+    const source = roomAt(at, 6, { width: columns * THEME.px.cell })
+    expect(source, `${columns} columns`).toContain(`width="${size?.width}" height="${size?.height}" preserveAspectRatio="xMidYMid slice"`)
+    expect(source.length).toBeLessThan(131072)
+  }
+})
+
+test('the room stands on the reference\'s coordinates: a wall, a floor strip, a shelf, a pennant, a floor lamp, the companion on a stand, a laptop, a window with a sill, a mug and a plant', () => {
+  const at = new Date(2026, 5, 12, 14, 0)
+  const source = roomAt(at, 6, { isWorking: false, mood: 'idle', agent: 'idle', isChestReady: false, quests: 0, width: 757.5, decor: { ...DEFAULT_DECOR } })
+  expect(source).toMatch(/<rect x="-?[\d.]+" y="0" width="[\d.]+" height="138" fill="#1A1D29"\/>/)
+  expect(source).toMatch(/<rect x="-?[\d.]+" y="138" width="[\d.]+" height="27" fill="#14151D"\/>/)
+  for (const part of [
+    '<line x1="80" y1="0" x2="80" y2="138"/>',
+    '<path d="M 0 15 Q 170 36 350 14 Q 530 35 720 15" fill="none" stroke="#3F3F4E" stroke-width="1.4"/>',
+    '<rect x="34" y="64" width="102" height="5" rx="2" fill="#4E3B31"/>',
+    '<g transform="translate(154 34)">',
+    '<path d="M6 5 H42 V48 L24 60 L6 48 Z" fill="#E8925C"/>',
+    '<polygon points="78,90 40,140 128,140 94,90" fill="url(#lg)"/>',
+    '<path d="M72 136 L82 104 L86 90" fill="none" stroke="#B88A58" stroke-width="2.8" stroke-linecap="round"/>',
+    '<rect x="228" y="135" width="40" height="6.5" rx="2.5" fill="#27272A" stroke="#3F3F46"/>',
+    '<g transform="translate(288 106)">',
+    '<rect x="4" y="0" width="46" height="31" rx="3.5" fill="#27272A" stroke="#52525B" stroke-width="1.4"/>',
+    '<rect x="376" y="22" width="156" height="110" rx="5" fill="#523B32"/>',
+    '<clipPath id="pane"><rect x="382" y="28" width="144" height="98" rx="3"/></clipPath>',
+    '<line x1="454" y1="28" x2="454" y2="126" stroke="#523B32" stroke-width="3.8"/>',
+    '<line x1="382" y1="78" x2="526" y2="78" stroke="#523B32" stroke-width="3.8"/>',
+    '<rect x="370" y="128" width="168" height="6" rx="2" fill="#63483D"/>',
+    '<g transform="translate(615 108)">',
+    '<polygon points="4,18 20,18 18,31 6,31" fill="#B45B3E"/>',
+  ]) {
+    expect(source, part).toContain(part)
+  }
+  // No desk, no curtains and no lamp on a desk.
+  expect(source).not.toContain('curtain')
+  expect(source).not.toContain('class="lit"><path d="M38 49')
+  // The pennant carries the player's level, in the middle, with LV under it.
+  expect(source).toMatch(/font-size="22" font-weight="700" fill="#FFFFFF">6<\/text>/)
+  expect(source).toContain('>LV</text>')
+  // The pet is the cat on the sill when it is chosen, and the other options still change the picture.
+  expect(roomAt(at, 6, { decor: { ...DEFAULT_DECOR, pet: 'cat' } })).toContain('<g transform="translate(482 112)">')
+  expect(source).not.toContain('<g transform="translate(482 112)">')
+  for (const wall of ['ink', 'forest', 'plum', 'cocoa', 'navy']) {
+    const colour = { ink: '#1A1D29', forest: '#17241F', plum: '#241926', cocoa: '#241D1A', navy: '#151E2E' }[wall]
+    expect(roomAt(at, 6, { decor: { ...DEFAULT_DECOR, wall } })).toContain(`height="138" fill="${colour}"/>`)
+  }
+  expect(new Set(['walnut', 'oak', 'birch', 'slate', 'cherry'].map(desk => roomAt(at, 6, { decor: { ...DEFAULT_DECOR, desk } }))).size).toBe(5)
+})
+
+test('a bulb on the string for each badge, lit for the ones earned', () => {
+  const at = new Date(2026, 5, 12, 14, 0)
+  for (const badges of [0, 1, 6, 15]) {
+    const source = roomAt(at, 6, { badges })
+    expect(source.split('class="bulb"').length - 1, `${badges} badges`).toBe(badges)
+  }
+  // The first few are spread over the string, not bunched at one end.
+  const xs = [...roomAt(at, 6, { badges: 4 }).matchAll(/<circle class="bulb"[^>]* cx="([\d.]+)"/g)].map(match => Number(match[1]))
+  expect(Math.max(...xs) - Math.min(...xs)).toBeGreaterThan(400)
 })
 
 // An SVG source is well formed when its tags nest and no tag names an attribute twice: what a host parses, and fails on.
@@ -2844,7 +2934,8 @@ test('the companion and the view are chosen in the customizer, kept for every se
   expect(await text('Tech lead · Fox')).toBeDefined()
   expect(await text('Tech lead · Bot')).toBeUndefined()
   expect(String((await roomOf(band))?.props.alt)).toBe("The Lantern Nook: your Fox companion's room")
-  expect(await text('🦊')).toBeDefined()
+  // The header's first row starts with the level: the species' glyph no longer stands before it.
+  expect(await text('🦊')).toBeUndefined()
   expect(String((await roomOf(band))?.props.source)).toContain('#EE7B30')
   expect((await $.command.run(typed('card'))).text).toContain('Code Quest · Lv 12 Tech lead · Fox companion')
 

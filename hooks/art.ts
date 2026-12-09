@@ -22,8 +22,8 @@ export const THEME = {
     faint: '#6B6675', // locked art, ghost seats, a missing keepsake's silhouette: never text
     line: '#3C3C3C', // card borders
     track: '#3A3A3D', // empty part of a bar
-    chipBg: '#2F2F31', // Text backgroundColor, neutral pill
-    levelBg: '#4A3426', // Text backgroundColor, level pill
+    chipBg: '#28282D', // Text backgroundColor, neutral pill: the reference's streak and context pills
+    levelBg: '#3F312D', // Text backgroundColor, level pill: the reference's
     rewardBg: '#4A3A1C', // Text backgroundColor, +XP chip
     gold: ['#FFE08A', '#E8912D'], // medal face, top to bottom
     goldEdge: '#8A4B12',
@@ -40,7 +40,8 @@ export const THEME = {
   part: { species: '🦊', wall: '🎨', desk: '🪵', computer: '💻', lamp: '💡', mug: '☕', plant: '🌱', pet: '🐾', view: '🌄' },
   swatch: { ink: '#4A5068', forest: '#3F7A5A', plum: '#7A4F8C', cocoa: '#8A6244', navy: '#3F6FA8' },
   ctx: { warnAt: 70, dangerAt: 90 }, // percent of the context window
-  room: { height: 144 },
+  // The room is drawn on a 720 x 165 canvas and shown at the slot's width, at most `maxPx` tall.
+  room: { width: 720, height: 165, maxPx: 150 },
   // px a band may take before the panel scrolls, one text row, and what the host adds around it (the caption row and padding).
   band: { budget: 300, row: 18, chrome: 28 },
   // One cell across, as the host lays out a 13 px band: the slot's width in px is `bodyColumns` times this.
@@ -54,7 +55,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.19.0'
+export const VERSION = '0.20.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -617,8 +618,8 @@ export type Nook = {
   visitor: VisitorId | null
   /** A question or permission prompt waits on the person: a red mark pulses over the companion. */
   isWaiting?: boolean
-  /** Drawn for a band-wide strip: the wall and desk run on past both sides of the room. */
-  isWide?: boolean
+  /** The slot's width in px: the picture is drawn for it, and past what the height cap allows the wall runs on to both sides. */
+  width?: number
   /**
    * What the agent is doing, as a slow state: the caller keys the scene on it, so it changes a few times per turn and
    * never per tool call. `done` is the cheer after an answer; `idle` is today's art, typing included while `isWorking`.
@@ -633,45 +634,70 @@ export type Nook = {
 // How long the level-up ring is drawn from its start.
 export const RING_MS = 1700
 
-// The wide strip: the room in the middle of three room-widths, drawn at a fixed height. The markup's
-// own width is the strip's at that height, so a slot narrower than it trims the sides (`slice`) and
-// never the floor or the ceiling.
-export const WIDE_HEIGHT = THEME.room.height
-const WIDE_SIDE = 400
+// The size the room is drawn at for a slot `slotPx` wide: the canvas's own proportions, capped in height. When the
+// cap is what limits it, the picture is wider than the canvas and the wall, the seams, the floor and the string of
+// lights run on past both its sides; below the cap nothing of the canvas is cut.
+export const roomSizeOf = (slotPx: number = THEME.room.width) => {
+  const { width: canvasWidth, height: canvasHeight, maxPx } = THEME.room
+  const width = Math.round(slotPx)
+  const height = Math.max(1, Math.floor(Math.min(maxPx, (width * canvasHeight) / canvasWidth)))
 
-// A step lighter than a black wall, so the wall reads as a surface against the host card.
+  return { width, height, span: Math.max(canvasWidth, (width * canvasHeight) / height) }
+}
+
 const WALLS: Record<string, string> = {
-  ink: '#1B2030',
-  forest: '#192A21',
-  plum: '#261E30',
-  cocoa: '#2A211B',
-  navy: '#172334',
+  ink: '#1A1D29',
+  forest: '#17241F',
+  plum: '#241926',
+  cocoa: '#241D1A',
+  navy: '#151E2E',
 }
 
+// The room has no desk now, so the desk option tints three things instead and still changes the picture: the shelf, the
+// top of the companion's stand and the floor strip.
 const DESKS: Record<string, readonly [string, string, string]> = {
-  walnut: ['#3A2C24', '#4A382D', '#2C211B'],
-  oak: ['#5A4330', '#6E533B', '#45331F'],
-  birch: ['#6B5E4C', '#7D6E59', '#55493A'],
-  slate: ['#2A2E36', '#3A404B', '#20242B'],
-  cherry: ['#4A2622', '#5E322B', '#381C19'],
+  walnut: ['#4E3B31', '#27272A', '#14151D'],
+  oak: ['#6E533B', '#33302B', '#1A1815'],
+  birch: ['#7D6E59', '#3A3833', '#191917'],
+  slate: ['#3A404B', '#2B2E34', '#12151A'],
+  cherry: ['#5E322B', '#32262A', '#1A1316'],
 }
 
-// Where each light stands on the desk (centre, half-width of its shadow) and the colour it throws.
-const LAMP_FOOT: Record<string, readonly [number, number]> = { brass: [34, 11], candle: [44, 9], lava: [44, 8] }
 const LAMP_LIGHT: Record<string, string> = { lava: '#FF7A59', neon: '#FF5FA2' }
-const SCREEN_FOOT: Record<string, number> = { laptop: 26, monitor: 12, crt: 23, dual: 27, holo: 10 }
 
-// The companion's anchor in the room: the centre of its body, where its feet meet the cushion,
-// and its size. Its cushion, keyboard, paws and thinking dots are placed from the same anchor.
+// The companion keeps the drawing it always had, with its dots, snippets, ring and mark placed around this anchor (the
+// centre of its body and where its feet stand), and is set in the room as one group.
 const CX = 124
 const BASE = 71
-const SCALE = 1
+// The spot on its stand where the reference's companion stands. Its body is 38 units wide where the reference's is
+// about 44, hence the zoom. The paws tap beside it and on the computer's near end.
+const COMPANION_AT = [248, 135] as const
+const COMPANION_ZOOM = 1.15
+const PAWS = [275, 285] as const
 
-const mix = (from: string, to: string, t: number) =>
-  '#' +
-  [1, 3, 5]
-    .map(i => Math.round(parseInt(from.slice(i, i + 2), 16) * (1 - t) + parseInt(to.slice(i, i + 2), 16) * t).toString(16).padStart(2, '0'))
-    .join('')
+// The string of lights: one bulb for each badge, spread over the string so that the first few are not bunched at one
+// end. The bulbs hang at these places (ten on the left of the window, five on its right), and light in this order.
+const BULBS = 15
+const BULBS_LEFT = 10
+const LIT_ORDER = [0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7]
+
+// A bulb hangs on the string, so its height is the curve's at its x.
+const swagY = (x: number) => {
+  const [x0, y0, cx, cy, x1, y1] = x <= 350 ? ([0, 15, 170, 36, 350, 14] as const) : ([350, 14, 530, 35, 720, 15] as const)
+  let from = 0
+  let to = 1
+  for (let i = 0; i < 24; i += 1) {
+    const t = (from + to) / 2
+    if ((1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t ** 2 * x1 < x) {
+      from = t
+    } else {
+      to = t
+    }
+  }
+  const t = (from + to) / 2
+
+  return (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t ** 2 * y1
+}
 
 // Where each body's head starts (the nightcap's band) and how wide it is just under the mouth
 // (the scarf), in the body's own 64-unit drawing.
@@ -1007,10 +1033,16 @@ const eventArt = (event: SkyEvent | null, lock: Lock) => {
   }
 }
 
+// The window's own drawing units: the sky and the land are made in this 112 x 60 box, and the room puts it into its
+// glass, scaled evenly to the glass's height so the sun, the moon and the sights stay round.
+const PANE = { x: 214, y: 10, w: 112, h: 60 }
+const GLASS = { x: 382, y: 28, w: 144, h: 98 }
+const PANE_ZOOM = GLASS.h / PANE.h
+
 const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, isWinter: boolean, now: number, view: string) => {
   const layer = (id: string, top: string, bottom: string, cls: string) =>
     `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>` +
-    `<rect class="${cls}" x="214" y="10" width="112" height="60" fill="url(#${id})"/>`
+    `<rect class="${cls}" x="${PANE.x}" y="${PANE.y}" width="${PANE.w}" height="${PANE.h}" fill="url(#${id})"/>`
   const stars = [
     [228, 18, 1.1, 0],
     [246, 30, 0.8, 1.6],
@@ -1049,9 +1081,9 @@ const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, 
     : ''
 
   return (
-    '<clipPath id="pane"><rect x="214" y="10" width="112" height="60" rx="4"/></clipPath>' +
-    '<rect x="210" y="6" width="120" height="68" rx="6" fill="#2B211B"/>' +
+    `<clipPath id="pane"><rect x="${GLASS.x}" y="${GLASS.y}" width="${GLASS.w}" height="${GLASS.h}" rx="3"/></clipPath>` +
     '<g clip-path="url(#pane)">' +
+    `<g transform="translate(${GLASS.x + GLASS.w / 2} ${GLASS.y + GLASS.h / 2}) scale(${PANE_ZOOM.toFixed(4)}) translate(${-(PANE.x + PANE.w / 2)} ${-(PANE.y + PANE.h / 2)})">` +
     layer('sn', '#0F1526', '#24304D', '') +
     layer('sa', '#3B3A5A', '#D99577', 'dawn') +
     layer('sd', '#46617F', '#8DA5BA', 'daysky') +
@@ -1070,15 +1102,14 @@ const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, 
     snow +
     `<g class="night">${flies}</g>` +
     rain +
-    '</g>' +
-    '<path d="M270 10v60M214 40h112" stroke="#2B211B" stroke-width="3"/>' +
-    // Curtains, tied back, stirring a little.
-    '<path class="curtain" d="M211 7q9 0 9 20-3 20 3 44h-12z" fill="#7A3E3A" opacity=".78"/>' +
-    '<path class="curtain curtain2" d="M329 7q-9 0-9 20 3 20-3 44h12z" fill="#7A3E3A" opacity=".78"/>' +
-    '<rect x="206" y="70" width="128" height="5" rx="2" fill="#4A382D"/><rect x="206" y="70" width="128" height="1" rx=".5" fill="#6B5040"/>' +
-    (isWinter ? '<path d="M208 70q6-1.6 12-.6t14 .2 16-.4 18 .3 16-.5 14 .4 14-.3 18 .1 10 .8z" fill="#DCE4EF" opacity=".85"/>' : '')
+    '</g></g>'
   )
 }
+
+// The art below keeps the coordinates it was made in. A thing is put in the room by naming the point of its art that
+// stands on the spot, the spot, and how much bigger it is drawn.
+const placed = (art: string, anchor: readonly [number, number], at: readonly [number, number], zoom = 1) =>
+  art === '' ? '' : `<g transform="translate(${at[0]} ${at[1]}) scale(${zoom}) translate(${-anchor[0]} ${-anchor[1]})">${art}</g>`
 
 const flowersArt = (quests: number, lock: Lock) =>
   [232, 252, 272]
@@ -1162,70 +1193,82 @@ const visitorArt = (id: VisitorId | null) => {
 
 const petArt = (pet: string) => {
   if (pet === 'fish') {
-    return (
+    return placed(
       '<ellipse cx="312" cy="70" rx="7" ry="1.4" fill="#000" opacity=".25"/>' +
-      '<circle cx="312" cy="62" r="8" fill="#67C5B8" fill-opacity=".22" stroke="#9FD9D0" stroke-width="1"/>' +
-      '<path d="M305 59h14" stroke="#9FD9D0" stroke-width=".8" opacity=".7"/>' +
-      '<g class="fish"><ellipse cx="312" cy="63.5" rx="3.2" ry="2" fill="#FF9A4A"/><path d="M308.8 63.5l-2.4-2v4z" fill="#FF9A4A"/></g>' +
-      '<circle class="bubble" cx="315" cy="60" r=".9" fill="#DDF6F2"/><circle class="bubble b2" cx="310" cy="61" r=".7" fill="#DDF6F2"/>'
+        '<circle cx="312" cy="62" r="8" fill="#67C5B8" fill-opacity=".22" stroke="#9FD9D0" stroke-width="1"/>' +
+        '<path d="M305 59h14" stroke="#9FD9D0" stroke-width=".8" opacity=".7"/>' +
+        '<g class="fish"><ellipse cx="312" cy="63.5" rx="3.2" ry="2" fill="#FF9A4A"/><path d="M308.8 63.5l-2.4-2v4z" fill="#FF9A4A"/></g>' +
+        '<circle class="bubble" cx="315" cy="60" r=".9" fill="#DDF6F2"/><circle class="bubble b2" cx="310" cy="61" r=".7" fill="#DDF6F2"/>',
+      [312, 70],
+      [498, 128],
+      1.5,
     )
   }
   if (pet === 'cat') {
     return (
-      '<g class="tail"><path d="M323 68q8-1 6-8" fill="none" stroke="#D98B4A" stroke-width="2.4" stroke-linecap="round"/></g>' +
-      '<g class="purr"><ellipse cx="314" cy="66" rx="10.5" ry="5" fill="#E39B57"/><path d="M309 63q3 2 0 5M315 62q3 2 0 6" stroke="#C47A3A" stroke-width="1" fill="none"/></g>' +
-      '<circle cx="305" cy="65" r="4.6" fill="#E39B57"/><path d="M301.5 62l.5-4 3 2.4zM308.5 62l-.5-4-3 2.4z" fill="#E39B57"/>' +
-      `<path d="M302.6 65.4q1 .9 2 0M305.6 65.4q1 .9 2 0" stroke="${INK}" stroke-width=".8" fill="none" stroke-linecap="round"/>`
+      '<g transform="translate(482 112)">' +
+      '<g class="tail"><path d="M26 12 Q32 9 30 5" stroke="#E8925C" stroke-width="2.6" fill="none" stroke-linecap="round"/></g>' +
+      '<g class="purr"><ellipse cx="15" cy="12" rx="12" ry="7" fill="#E8925C"/></g>' +
+      '<circle cx="7" cy="9.5" r="6" fill="#F29E6B"/>' +
+      '<polygon points="2.5,5 4.5,0.5 8,5" fill="#E8925C"/><polygon points="7,5 10,0.5 12,5" fill="#E8925C"/>' +
+      '</g>'
     )
   }
 
   return ''
 }
 
+// The floor lamp stands at one spot, and each light is a variant of it; every one throws its glow down the same cone, in
+// its own colour. The wide cone is the light, so a light that is lower than the lamp lowers its cone with it.
 const lampArt = (lamp: string) => {
-  const glow = (cx: number, cy: number, rx: number, ry: number, color = '#F4C26B') =>
-    `<radialGradient id="lg"><stop offset="0" stop-color="${color}" stop-opacity=".5"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>` +
-    `<g class="lit"><ellipse class="glow" cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="url(#lg)"/></g>`
+  const light = LAMP_LIGHT[lamp] ?? '#F5B041'
+  const cone = (drop = 0) =>
+    `<radialGradient id="lg" cx="50%" cy="15%" r="68%"><stop offset="0" stop-color="${light}" stop-opacity=".38"/>` +
+    `<stop offset=".58" stop-color="${lamp === 'lava' || lamp === 'neon' ? light : '#E8925C'}" stop-opacity=".14"/>` +
+    `<stop offset="1" stop-color="${light}" stop-opacity="0"/></radialGradient>` +
+    `<g class="lit"><polygon points="78,${90 + drop} 40,${140 + drop} 128,${140 + drop} 94,${90 + drop}" fill="url(#lg)"/></g>`
   switch (lamp) {
     case 'candle':
       return (
-        glow(44, 58, 30, 24) +
-        '<ellipse cx="44" cy="76" rx="9" ry="2" fill="#B9874B"/><rect x="40.5" y="61" width="7" height="15" rx="1.5" fill="#F1E6CF"/>' +
-        '<path d="M44 61v-2" stroke="#2B2118" stroke-width=".8"/>' +
-        '<g transform="translate(44 59)"><path class="flame" d="M0 0c-2.6-2.4-2.4-5.6 0-8.6 2.4 3 2.6 6.2 0 8.6z" fill="#FFB454"/></g>'
+        cone(14) +
+        '<ellipse cx="72" cy="137" rx="9" ry="2" fill="#B9874B"/><rect x="67.5" y="115" width="9" height="22" rx="1.8" fill="#F1E6CF"/>' +
+        `<path d="M72 115v-3" stroke="${INK}" stroke-width=".9"/>` +
+        '<g transform="translate(72 112.5) scale(1.6)"><path class="flame" d="M0 0c-2.6-2.4-2.4-5.6 0-8.6 2.4 3 2.6 6.2 0 8.6z" fill="#FFB454"/></g>'
       )
     case 'lava':
       return (
-        glow(44, 58, 30, 26, '#FF7A59') +
-        '<path d="M37 76l2-6h10l2 6z" fill="#2B3140"/><path d="M39 70l2.6-25h4.8L49 70z" fill="#3B1E4A" stroke="#5A3A6A" stroke-width=".8"/>' +
-        '<path d="M41 45h6l-.6-3h-4.8z" fill="#2B3140"/>' +
-        '<g class="blob"><ellipse cx="44" cy="64" rx="2.8" ry="3.4" fill="#FF7A59"/></g>' +
-        '<g class="blob blob2"><ellipse cx="43" cy="60" rx="1.9" ry="2.3" fill="#FF9A6A"/></g>'
+        cone() +
+        placed(
+          '<path d="M37 76l2-6h10l2 6z" fill="#2B3140"/><path d="M39 70l2.6-25h4.8L49 70z" fill="#3B1E4A" stroke="#5A3A6A" stroke-width=".8"/>' +
+            '<path d="M41 45h6l-.6-3h-4.8z" fill="#2B3140"/>' +
+            '<g class="blob"><ellipse cx="44" cy="64" rx="2.8" ry="3.4" fill="#FF7A59"/></g>' +
+            '<g class="blob blob2"><ellipse cx="43" cy="60" rx="1.9" ry="2.3" fill="#FF9A6A"/></g>',
+          [44, 76],
+          [72, 137],
+          1.7,
+        )
       )
     case 'paper':
       return (
-        glow(40, 50, 34, 30) +
-        '<path d="M40 0v34" stroke="#3B3654" stroke-width=".8"/>' +
-        '<g class="lantern"><ellipse cx="40" cy="47" rx="11" ry="12" fill="#F4C26B"/>' +
-        '<path d="M33 37q-3 10 0 20M40 35v24M47 37q3 10 0 20" stroke="#D99A3E" stroke-width=".8" fill="none"/>' +
-        '<rect x="36" y="33.5" width="8" height="2.5" rx="1" fill="#8A5A2B"/><rect x="36" y="58" width="8" height="2.5" rx="1" fill="#8A5A2B"/></g>'
+        cone() +
+        '<path d="M72 16V75" stroke="#3B3654" stroke-width=".8"/>' +
+        '<g class="lantern"><ellipse cx="72" cy="88" rx="12" ry="13" fill="#F4C26B"/>' +
+        '<path d="M64.5 77q-3.5 11 0 22M72 75v26M79.5 77q3.5 11 0 22" stroke="#D99A3E" stroke-width=".8" fill="none"/>' +
+        '<rect x="67.5" y="73" width="9" height="3" rx="1" fill="#8A5A2B"/><rect x="67.5" y="100" width="9" height="3" rx="1" fill="#8A5A2B"/></g>'
       )
     case 'neon':
       return (
-        glow(40, 52, 36, 22, '#FF5FA2') +
+        cone() +
         '<g class="neon">' +
-        '<text x="40" y="58" text-anchor="middle" font-family="ui-monospace,monospace" font-size="17" font-weight="700" fill="none" stroke="#FF5FA2" stroke-width="4" opacity=".25">&lt;/&gt;</text>' +
-        '<text x="40" y="58" text-anchor="middle" font-family="ui-monospace,monospace" font-size="17" font-weight="700" fill="none" stroke="#FF9BC8" stroke-width="1.3">&lt;/&gt;</text>' +
+        '<text x="72" y="108" text-anchor="middle" font-family="ui-monospace,monospace" font-size="24" font-weight="700" fill="none" stroke="#FF5FA2" stroke-width="5" opacity=".25">&lt;/&gt;</text>' +
+        '<text x="72" y="108" text-anchor="middle" font-family="ui-monospace,monospace" font-size="24" font-weight="700" fill="none" stroke="#FF9BC8" stroke-width="1.5">&lt;/&gt;</text>' +
         '</g>'
       )
     default:
       return (
-        glow(40, 62, 40, 26) +
-        // The cone is wide enough to wash the shelf's foot and the desk.
-        '<linearGradient id="lc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4C26B" stop-opacity=".34"/><stop offset="1" stop-color="#F4C26B" stop-opacity=".03"/></linearGradient>' +
-        '<g class="lit"><path d="M38 49h22L92 77H6z" fill="url(#lc)"/></g>' +
-        '<ellipse cx="34" cy="76" rx="10" ry="2" fill="#B9874B"/><path d="M34 76c0-14 2-22 12-30" stroke="#B9874B" stroke-width="2.4" fill="none" stroke-linecap="round"/>' +
-        '<path d="M42 40h12l5 9h-22z" fill="#E7B76B"/><path d="M39 49h18l-2 2.5h-14z" fill="#FFE7A8" opacity=".9"/>'
+        cone() +
+        '<path d="M72 136 L82 104 L86 90" fill="none" stroke="#B88A58" stroke-width="2.8" stroke-linecap="round"/>' +
+        '<ellipse cx="72" cy="137" rx="12" ry="3" fill="#9A7045"/><path d="M77 82 H95 L101 93 H71 Z" fill="#E8B974"/>'
       )
   }
 }
@@ -1266,16 +1309,17 @@ const mugArt = (mug: string, tier: number) => {
 
 const plantArt = (plant: string) => {
   const pot = '<path d="M344 64h20l-2.5 12h-15z" fill="#A65F45"/><rect x="342" y="62" width="24" height="4" rx="1.5" fill="#B8704F"/>'
+  const stands = (art: string) => placed(art, [354, 76], [627, 139])
   switch (plant) {
     case 'succulent':
-      return (
+      return stands(
         pot +
         '<g class="sway">' +
         [-50, -25, 0, 25, 50].map(a => `<path d="M354 62l-3-10 3-3 3 3z" fill="#8DC596" transform="rotate(${a} 354 62)"/>`).join('') +
         '<path d="M354 62l-2-7 2-2 2 2z" fill="#B5E3BC"/></g>'
       )
     case 'cactus':
-      return (
+      return stands(
         pot +
         '<g class="sway"><rect x="350" y="42" width="8" height="21" rx="4" fill="#5FA36C"/>' +
         '<path d="M350 52h-3a2 2 0 0 1-2-2v-4" stroke="#5FA36C" stroke-width="3.4" fill="none" stroke-linecap="round"/>' +
@@ -1283,20 +1327,24 @@ const plantArt = (plant: string) => {
         '<circle cx="354" cy="41" r="2.6" fill="#F4A6C8"/></g>'
       )
     case 'monstera':
-      return (
+      return stands(
         pot +
         '<g class="sway"><path d="M354 62c-2-8-6-12-6-18M354 62c2-8 6-12 7-20" stroke="#3F7A4C" stroke-width="1.4" fill="none"/>' +
         '<path d="M348 44c-9-1-12-9-8-14 5 0 10 5 8 14z" fill="#4E9A5E"/><path d="M361 42c8-3 10-11 5-15-5 1-9 7-5 15z" fill="#5FAE6E"/>' +
         '<path d="M343 36l3 2M345 33l3 3M364 33l-3 3M366 36l-3 2" stroke="#16181F" stroke-width="1.2"/></g>'
       )
     case 'bonsai':
-      return (
+      return stands(
         pot +
         '<g class="sway"><path d="M354 62c0-8-4-12 0-18" stroke="#6B4A33" stroke-width="2.4" fill="none"/>' +
         '<ellipse cx="350" cy="44" rx="9" ry="5" fill="#5E9A6A"/><ellipse cx="360" cy="40" rx="8" ry="4.6" fill="#7FB685"/><ellipse cx="354" cy="35" rx="6" ry="3.6" fill="#8DC596"/></g>'
       )
     default:
-      return pot + '<g class="sway"><path d="M354 62v-7" stroke="#7FB685" stroke-width="1.6"/><path d="M354 56c-2-4-7-4-8-2 2 3 6 3 8 2zM354 55c1-4 6-5 8-3-2 3-6 4-8 3z" fill="#8DC596"/></g>'
+      return (
+        '<g transform="translate(615 108)"><g class="sway"><path d="M12 12 C12 6 18 4 21 7 C19 10 15 12 12 12 Z" fill="#22C55E"/>' +
+        '<path d="M12 12 C12 6 6 4 3 7 C5 10 9 12 12 12 Z" fill="#4ADE80"/></g>' +
+        '<polygon points="4,18 20,18 18,31 6,31" fill="#B45B3E"/></g>'
+      )
   }
 }
 
@@ -1348,64 +1396,78 @@ const screenArt = (
   )
 }
 
+const halo = (isWorking: boolean, cx: number, cy: number, color: string) =>
+  isWorking
+    ? `<radialGradient id="h${color.slice(1)}"><stop offset="0" stop-color="${color}" stop-opacity=".6"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>` +
+      `<g opacity=".45"><ellipse class="glow" cx="${cx}" cy="${cy}" rx="32" ry="20" fill="url(#h${color.slice(1)})"/></g>`
+    : ''
+
+const CODE_INK = ['#67C5B8', '#E09F4B', '#C7A6F4']
+
+// The computers other than the laptop, in the coordinates they were made in: each stands at x 178 with its foot at y 76.
 const computerBody = (computer: string, isWorking: boolean, agent: Agent) => {
-  const halo = (cx: number, cy: number, color: string) =>
-    isWorking
-      ? `<radialGradient id="h${color.slice(1)}"><stop offset="0" stop-color="${color}" stop-opacity=".6"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>` +
-        `<g opacity=".45"><ellipse class="glow" cx="${cx}" cy="${cy}" rx="32" ry="20" fill="url(#h${color.slice(1)})"/></g>`
-      : ''
-  const code = ['#67C5B8', '#E09F4B', '#C7A6F4']
   switch (computer) {
     case 'monitor':
       return (
-        halo(178, 60, '#67C5B8') +
+        halo(isWorking, 178, 60, '#67C5B8') +
         '<rect x="156" y="48" width="44" height="25" rx="3" fill="#2B3140" stroke="#3E4658" stroke-width="1.2"/>' +
-        screenArt('scr1', 159, 51, 38, 19, isWorking, code, agent) +
+        screenArt('scr1', 159, 51, 38, 19, isWorking, CODE_INK, agent) +
         '<rect x="175" y="73" width="6" height="3" fill="#3E4658"/><ellipse cx="178" cy="76" rx="9" ry="1.4" fill="#3E4658"/>'
       )
     case 'crt':
       return (
-        halo(178, 60, '#7CFF9B') +
+        halo(isWorking, 178, 60, '#7CFF9B') +
         '<rect x="156" y="47" width="44" height="29" rx="5" fill="#CDBF9F" stroke="#8B7550" stroke-width="1.2"/>' +
         screenArt('scr1', 160, 51, 31, 21, isWorking, ['#7CFF9B', '#4FD27A'], agent) +
         '<circle cx="195.5" cy="56" r="1.8" fill="#8B7550"/><circle cx="195.5" cy="62" r="1.8" fill="#8B7550"/><path d="M193 68h5M193 70h5" stroke="#8B7550" stroke-width=".8"/>'
       )
     case 'dual':
       return (
-        halo(178, 60, '#67C5B8') +
+        halo(isWorking, 178, 60, '#67C5B8') +
         '<rect x="152" y="51" width="25" height="19" rx="2.5" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
-        screenArt('scr1', 154.5, 53.5, 20, 14, isWorking, code, agent) +
+        screenArt('scr1', 154.5, 53.5, 20, 14, isWorking, CODE_INK, agent) +
         '<rect x="179" y="51" width="25" height="19" rx="2.5" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
         screenArt('scr2', 181.5, 53.5, 20, 14, isWorking, ['#C7A6F4', '#67C5B8'], agent) +
         '<path d="M164.5 70v6M191.5 70v6" stroke="#3E4658" stroke-width="2.4"/><path d="M158 76h13M185 76h13" stroke="#3E4658" stroke-width="1.6"/>'
       )
-    case 'holo':
+    default:
       return (
         '<path d="M170 75l-12-8h40l-12 8z" fill="#8FF5E6" opacity=".08"/>' +
         '<ellipse cx="178" cy="75" rx="10" ry="2.4" fill="#3E4658"/><ellipse cx="178" cy="74" rx="6" ry="1" fill="#8FF5E6" opacity=".8"/>' +
         '<g class="float">' +
-        halo(178, 58, '#8FF5E6') +
+        halo(isWorking, 178, 58, '#8FF5E6') +
         '<rect x="158" y="48" width="40" height="19" rx="2" fill="#67C5B8" fill-opacity=".12" stroke="#8FF5E6" stroke-opacity=".7" stroke-width=".9"/>' +
         `<g opacity=".85">${screenArt('scr1', 160, 50, 36, 15, isWorking, ['#8FF5E6', '#C7F9F1'], agent)}</g>` +
         '</g>'
       )
-    default:
-      return (
-        halo(177, 62, '#67C5B8') +
-        '<rect x="159" y="52" width="36" height="21" rx="2" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
-        screenArt('scr1', 161.5, 54.5, 31, 16, isWorking, code, agent) +
-        '<path d="M152 76h50l-3.5-3.5h-43z" fill="#8E95A8"/>'
-      )
   }
 }
 
-// Where each computer carries its status light: over the screen, at the middle of its top edge.
-const LIGHT_AT: Record<string, readonly [number, number]> = {
-  laptop: [177, 49.6],
-  monitor: [178, 45.6],
-  crt: [178, 44.6],
-  dual: [178, 48.6],
-  holo: [178, 45.6],
+// Each is scaled to fill the laptop's footprint; its status light sits over the middle of its top edge.
+const COMPUTER_FIT: Record<string, readonly [number, number, number]> = {
+  monitor: [1.3, 178, 45.6],
+  crt: [1.3, 178, 44.6],
+  dual: [1.2, 178, 48.6],
+  holo: [1.4, 178, 45.6],
+}
+
+const laptopArt = (isWorking: boolean, agent: Agent) => {
+  const resting =
+    '<rect x="8" y="4" width="38" height="23" rx="1.5" fill="#141418"/>' +
+    '<rect x="12" y="8" width="15" height="2" rx="1" fill="#4ADE80"/><rect x="12" y="13" width="22" height="2" rx="1" fill="#F5B041"/>' +
+    '<rect x="15" y="18" width="17" height="2" rx="1" fill="#E8925C"/><rect x="12" y="23" width="12" height="2" rx="1" fill="#38BDF8"/>'
+  const screen = agent === 'idle' && !isWorking ? resting : screenArt('scr1', 8, 4, 38, 23, isWorking, ['#4ADE80', '#F5B041', '#E8925C', '#38BDF8'], agent)
+
+  return (
+    '<g transform="translate(288 106)">' +
+    '<radialGradient id="lapGlow" cx="50%" cy="50%" r="55%"><stop offset="0" stop-color="#4ADE80" stop-opacity=".24"/><stop offset="1" stop-color="#4ADE80" stop-opacity="0"/></radialGradient>' +
+    '<ellipse cx="27" cy="20" rx="34" ry="22" fill="url(#lapGlow)"/>' +
+    halo(isWorking, 27, 20, '#67C5B8') +
+    '<rect x="4" y="0" width="46" height="31" rx="3.5" fill="#27272A" stroke="#52525B" stroke-width="1.4"/>' +
+    screen +
+    '<polygon points="0,31 54,31 59,36 -5,36" fill="#71717A"/>' +
+    '</g>'
+  )
 }
 
 const light = (cx: number, cy: number, color: string) =>
@@ -1413,16 +1475,18 @@ const light = (cx: number, cy: number, color: string) =>
 
 // A cyan light while it codes, a green and an amber one while the tests run: the state at a glance, with nothing moving.
 const computerArt = (computer: string, isWorking: boolean, agent: Agent = 'idle') => {
-  const [x, y] = LIGHT_AT[computer] ?? [177, 49.6]
-
-  return (
-    computerBody(computer, isWorking, agent) +
-    (agent === 'testing'
+  const fit = COMPUTER_FIT[computer]
+  const [x, y] = fit === undefined ? [315, 103.4] : [fit[1], fit[2]]
+  const lights =
+    agent === 'testing'
       ? light(x - 3.5, y, '#4ADE80') + light(x + 3.5, y, '#F5B041')
       : agent === 'coding'
         ? light(x, y, '#67C5B8')
-        : '')
-  )
+        : ''
+
+  return fit === undefined
+    ? laptopArt(isWorking, agent) + lights
+    : placed(computerBody(computer, isWorking, agent) + lights, [178, 76], [315, 141.5], fit[0])
 }
 
 // The wall clock tells the real time: its hands turn once in 12 hours, an hour and a minute.
@@ -1458,9 +1522,6 @@ export const nookSvg = (n: Nook) => {
   const segs = timelineOf(n)
   const agent = n.agent ?? 'idle'
   const isBusy = agent === 'coding' || agent === 'testing'
-  // While it codes or tests the companion steps left so the keyboard and the paws show; a calm room keeps it still.
-  const bx = isBusy ? CX - 9 : CX
-  const kx = CX + 5
   const isTyping = n.isWorking || isBusy
 
   const style =
@@ -1497,7 +1558,6 @@ export const nookSvg = (n: Nook) => {
     `.halo{animation:${loop('halo', 4.5)}}.cap{animation:${daily('cap')}}` +
     `.aurora{animation:${loop('aurora', 14)}}.balloon{animation:${loop('balloon', 70)}}` +
     `.scarf{transform-box:fill-box;transform-origin:50% 0;animation:${loop('sway', 6.5)}}` +
-    `.curtain{transform-box:fill-box;transform-origin:50% 0;animation:${loop('sway', 11)}}.curtain2{animation:${loop('sway', 13, 'ease-in-out', 5)}}` +
     `.flame{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('flicker', 2.6)}}` +
     `.blob{animation:${loop('lava', 9)}}.blob2{animation:${loop('lava', 12, 'ease-in-out', 4)}}` +
     `.neon{animation:${loop('neon', 7, 'linear')}}.float{animation:${loop('float', 3.4)}}` +
@@ -1525,44 +1585,71 @@ export const nookSvg = (n: Nook) => {
     MOTION_HELD +
     (n.isCalm === true ? '*{animation-play-state:paused!important}' : '')
 
-  const [deskFront, deskTop, deskGrain] = DESKS[n.decor.desk] ?? ['#3A2C24', '#4A382D', '#2C211B']
+  const [shelfTone, standTone, floorTone] = DESKS[n.decor.desk] ?? ['#4E3B31', '#27272A', '#14151D']
   const isWinter = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)
-  const bulbs = isWinter ? ['#E5655A', '#6FBF8B', '#FFCF70'] : ['#FFCF70']
-  const side = n.isWide === true ? WIDE_SIDE : 0
-  // On the wide strip the string runs on, one more swag to each side, with no bulbs of its own.
-  const swags = side === 0 ? 'M4 5Q102 23 200 5Q298 23 396 5' : 'M-392 5Q-294 23 -196 5Q-98 23 4 5Q102 23 200 5Q298 23 396 5Q494 23 592 5Q690 23 788 5'
-  const lanterns =
-    `<path d="${swags}" fill="none" stroke="#3B3654" stroke-width="1"/>` +
-    Array.from({ length: 15 }, (_, i) => {
-      const x = 14 + i * 26.5
-      const t = ((x - 4) % 196) / 196
-      const y = 5 + 36 * t * (1 - t)
-      const color = bulbs[i % bulbs.length] ?? '#FFCF70'
+  const { width: shownWidth, height: shownHeight, span } = roomSizeOf(n.width)
+  const left = Number((THEME.room.width / 2 - span / 2).toFixed(2))
+  const right = left + span
 
-      return i < n.badges
-        ? `<circle cx="${x.toFixed(1)}" cy="${(y + 3.5).toFixed(1)}" r="5" fill="${color}" opacity=".22"/>` +
-            `<rect class="bulb" style="animation-delay:${lock(4, i * 1.3)}" x="${(x - 2).toFixed(1)}" y="${(y + 0.8).toFixed(1)}" width="4" height="5.5" rx="1.4" fill="${color}"/>`
-        : `<circle cx="${x.toFixed(1)}" cy="${(y + 2.5).toFixed(1)}" r="1.4" fill="#3B3550" opacity=".8"/>`
-    }).join('')
+  // The wall's faint seams: the reference's six, and the same rhythm on past both sides where the room is wider.
+  const seams = [
+    ...Array.from({ length: Math.max(0, Math.ceil(-left / 80)) }, (_, i) => -80 * (i + 1)),
+    80, 160, 240, 320, 580, 650,
+    ...Array.from({ length: Math.max(0, Math.ceil((right - 720) / 70)) }, (_, i) => 790 + 70 * i),
+  ]
+    .map(x => `<line x1="${x}" y1="0" x2="${x}" y2="138"/>`)
+    .join('')
+  // The string hangs from three anchors; past both sides it goes on, mirrored, with no bulbs of its own.
+  const string =
+    '<path d="M 0 15 Q 170 36 350 14 Q 530 35 720 15" fill="none" stroke="#3F3F4E" stroke-width="1.4"/>' +
+    (left < 0 ? '<path d="M -350 14 Q -170 36 0 15" fill="none" stroke="#3F3F4E" stroke-width="1.4"/>' : '') +
+    (right > 720 ? '<path d="M 720 15 Q 890 35 1070 14" fill="none" stroke="#3F3F4E" stroke-width="1.4"/>' : '')
+  // One bulb for each badge: a lit one for every badge earned, and a dark dot for the rest. They are spread
+  // over the string so the first few are not bunched at one end, and none hangs behind the window.
+  const bulbColors = isWinter ? ['#E5655A', '#6FBF8B', '#FFCF70'] : ['#E8925C', '#4ADE80', '#F5B041']
+  const bulbs = Array.from({ length: BULBS }, (_, i) => {
+    const x = i < BULBS_LEFT ? 20 + i * 36 : 560 + (i - BULBS_LEFT) * 36
+    const color = bulbColors[i % bulbColors.length] ?? '#F5B041'
+    const y = swagY(x)
+
+    return n.badges > LIT_ORDER.indexOf(i)
+      ? `<circle class="bulb" style="animation-delay:${lock(4, i * 1.3)}" cx="${x}" cy="${(y + 1.5).toFixed(1)}" r="3.2" fill="${color}"/>`
+      : `<circle cx="${x}" cy="${(y + 2).toFixed(1)}" r="1.4" fill="#3B3550" opacity=".8"/>`
+  }).join('')
   // Six places: the newest finds take up to three, more when there are fewer badge keepsakes, and
   // the badge keepsakes fill the rest from the left.
   const findPlaces = Math.min(n.finds.length, Math.max(3, 6 - n.keepsakes.length))
   const kept = n.keepsakes.slice(0, 6 - findPlaces)
   const newest = n.finds.slice(n.finds.length - findPlaces).reverse()
   const shelf =
-    '<rect x="8" y="36" width="82" height="3.5" rx="1.2" fill="#4A382D"/><path d="M14 39.5v4M84 39.5v4" stroke="#3A2C24" stroke-width="2"/>' +
-    kept.map((keepsake, i) => keepsakeArt(keepsake, 11 + i * 13)).join('') +
-    newest.map((find, j) => `<g transform="translate(${11 + (kept.length + j) * 13} 22.6) scale(.67)">${findArt(find)}</g>`).join('')
-  const crest =
-    n.level >= 30
-      ? '<circle cx="270" cy="4" r="4" fill="#F2B532" stroke="#8A5A08" stroke-width="1"/>'
-      : ''
+    `<rect x="34" y="64" width="102" height="5" rx="2" fill="${shelfTone}"/>` +
+    kept.map((keepsake, i) => placed(keepsakeArt(keepsake, 0), [0, 36], [38 + i * 16, 64], 1.2)).join('') +
+    newest.map((find, j) => placed(findArt(find), [0, 20], [38 + (kept.length + j) * 16, 64], 0.8)).join('')
+  // No guild yet: the banner carries the player's level. Past Lv 30 its pin is gold.
+  const levelSize = n.level < 10 ? 22 : n.level < 100 ? 19 : 14
+  const pennant =
+    '<g transform="translate(154 34)">' +
+    '<path d="M7 2 L24 -7 L41 2" fill="none" stroke="#9A7045" stroke-width="1.2"/>' +
+    (n.level >= 30
+      ? '<circle cx="24" cy="-7" r="3" fill="#F2B532" stroke="#8A5A08" stroke-width="1"/>'
+      : '<circle cx="24" cy="-7" r="1.8" fill="#D6C7B2"/>') +
+    '<rect x="2" y="1" width="44" height="4" rx="2" fill="#705644"/>' +
+    '<path d="M6 5 H42 V48 L24 60 L6 48 Z" fill="#E8925C"/>' +
+    '<path d="M9 8 H39 V46 L24 55.5 L9 46 Z" fill="none" stroke="#FFFFFF" stroke-opacity=".25" stroke-width="1"/>' +
+    `<text x="24" y="${levelSize < 15 ? 29 : 33}" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="${levelSize}" font-weight="700" fill="#FFFFFF">${n.level}</text>` +
+    '<text x="24" y="44.5" text-anchor="middle" font-family="ui-monospace,Menlo,monospace" font-size="7.5" font-weight="700" fill="#FFFFFF">LV</text>' +
+    '</g>'
   const chest = n.isChestReady
-    ? '<radialGradient id="cg"><stop offset="0" stop-color="#F4C26B" stop-opacity=".5"/><stop offset="1" stop-color="#F4C26B" stop-opacity="0"/></radialGradient>' +
-      '<ellipse class="halo" cx="384" cy="68" rx="16" ry="10" fill="url(#cg)"/>' +
-      '<rect x="372" y="62" width="24" height="14" rx="2" fill="#8A5530" stroke="#4A2A12" stroke-width="1.2"/>' +
-      '<path d="M371 63q13-10 26 0z" fill="#A0642F" stroke="#4A2A12" stroke-width="1.2"/>' +
-      '<rect x="382" y="64" width="4" height="5" rx="1" fill="#E7B76B"/>'
+    ? placed(
+        '<radialGradient id="cg"><stop offset="0" stop-color="#F4C26B" stop-opacity=".5"/><stop offset="1" stop-color="#F4C26B" stop-opacity="0"/></radialGradient>' +
+          '<ellipse class="halo" cx="384" cy="68" rx="16" ry="10" fill="url(#cg)"/>' +
+          '<rect x="372" y="62" width="24" height="14" rx="2" fill="#8A5530" stroke="#4A2A12" stroke-width="1.2"/>' +
+          '<path d="M371 63q13-10 26 0z" fill="#A0642F" stroke="#4A2A12" stroke-width="1.2"/>' +
+          '<rect x="382" y="64" width="4" height="5" rx="1" fill="#E7B76B"/>',
+        [384, 76],
+        [170, 140],
+        1.5,
+      )
     : ''
   const faces = segs.map(seg => `<g class="f-${seg.face}">${faceArt(seg.face)}</g>`).join('')
   const sparkles =
@@ -1572,11 +1659,8 @@ export const nookSvg = (n: Nook) => {
       : ''
   const [capBand, scarfHalf] = wearOf(species, stage.name as StageKey) ?? WEAR[stage.name] ?? [25, 15.1]
   const wear = (isWinter ? scarfArt(scarfHalf) : '') + nightcapArt(capBand)
-  const lean = agent === 'testing' ? `rotate(5 ${bx} ${BASE})` : ''
-  const mascot =
-    `<ellipse cx="${bx}" cy="77" rx="25" ry="1.8" fill="#000" opacity=".3"/>` +
-    `<ellipse cx="${bx}" cy="74.6" rx="22" ry="3.4" fill="#8A4B5E"/><ellipse cx="${bx}" cy="73.6" rx="17" ry="1.8" fill="#A35E72" opacity=".8"/>` +
-    `<g transform="${lean}"><g transform="translate(${bx - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="${n.isCalm === true ? '' : 'b'}">${bodyOf(stage, species)}${faces}${wear}</g></g>${sparkles}</g></g>`
+  const lean = agent === 'testing' ? `rotate(5 ${CX} ${BASE})` : ''
+  const mascot = `<g transform="${lean}"><g transform="translate(${CX - 32} ${BASE - 55.5})"><g class="hop"><g class="${n.isCalm === true ? '' : 'b'}">${bodyOf(stage, species)}${faces}${wear}</g></g>${sparkles}</g></g>`
   // The thinking dots give way to the mark: Claude is not thinking now, it is waiting on you.
   const waiting = n.isWaiting === true
     ? `<g class="ask"><path d="M${CX + 33} 20l-5 6 1-6z" fill="#D9534F"/>` +
@@ -1584,17 +1668,13 @@ export const nookSvg = (n: Nook) => {
       `<rect x="${CX + 32.7}" y="6" width="2.6" height="8" rx="1.3" fill="#FFFFFF"/>` +
       `<circle cx="${CX + 34}" cy="17" r="1.5" fill="#FFFFFF"/></g>`
     : ''
-  // Two snippets float above the desk while it codes or tests: 8 units, so 12 px at the 144 px room. They are
+  // Two snippets float over the companion while it codes or tests: 8 units, so about 9 px in the room. They are
   // decoration (the pill and the title carry the state) and move a little every 3.6 s.
   const snippets = (first: string, second: string, firstColor: string, secondColor: string) =>
-    `<g class="snip"><text x="${bx + 22}" y="35" font-family="ui-monospace,Menlo,monospace" font-size="8" font-weight="700" fill="${firstColor}">${first}</text></g>` +
-    `<g class="snip snip2"><text x="${bx - 38}" y="47" font-family="ui-monospace,Menlo,monospace" font-size="8.5" font-weight="700" fill="${secondColor}">${second}</text></g>`
-  const working = isTyping
-    ? `<rect x="${kx - 20}" y="70.5" width="40" height="5.5" rx="1.6" fill="#2B3140" stroke="#3E4658" stroke-width=".8"/>` +
-      `<path d="M${kx - 17} 73h34" stroke="#5A6378" stroke-width="1.2" stroke-dasharray="2 1.2"/>` +
-      `<g class="tap"><ellipse cx="${kx - 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
-      `<g class="tap tap2"><ellipse cx="${kx + 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
-      (n.isWaiting === true
+    `<g class="snip"><text x="${CX + 22}" y="35" font-family="ui-monospace,Menlo,monospace" font-size="8" font-weight="700" fill="${firstColor}">${first}</text></g>` +
+    `<g class="snip snip2"><text x="${CX - 38}" y="47" font-family="ui-monospace,Menlo,monospace" font-size="8.5" font-weight="700" fill="${secondColor}">${second}</text></g>`
+  const thoughts = isTyping
+    ? (n.isWaiting === true
         ? ''
         : [0, 1, 2].map(i => `<circle class="dot${i > 0 ? ` dot${i + 1}` : ''}" cx="${CX + 24 + i * 5}" cy="${26 - i * 2}" r="1.3" fill="#E6E1D6"/>`).join('')) +
       (n.isWaiting === true || !isBusy
@@ -1602,6 +1682,11 @@ export const nookSvg = (n: Nook) => {
         : agent === 'testing'
           ? snippets('ok 12/14', '✓ ✓ …', '#7DE0A0', '#F5B041')
           : snippets('fn() =>', '{ }', '#7FD6E0', '#F5B041'))
+    : ''
+  // The paws tap beside the companion, on the computer's near end.
+  const paws = isTyping
+    ? `<g class="tap"><ellipse cx="${PAWS[0]}" cy="139" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
+      `<g class="tap tap2"><ellipse cx="${PAWS[1]}" cy="139" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>`
     : ''
   // The burst lands once and rests where it fell, so the picture is whole with no animation running.
   const confetti =
@@ -1613,100 +1698,54 @@ export const nookSvg = (n: Nook) => {
           ] as const
         )
           .map(([dx, y, color], i) =>
-            `<rect x="${bx + dx}" y="${y}" width="${i % 3 === 0 ? 3.2 : 2.4}" height="${i % 2 === 0 ? 1.6 : 2.6}" rx=".5" fill="${color}" transform="rotate(${i * 37} ${bx + dx} ${y})"/>`)
+            `<rect x="${CX + dx}" y="${y}" width="${i % 3 === 0 ? 3.2 : 2.4}" height="${i % 2 === 0 ? 1.6 : 2.6}" rx=".5" fill="${color}" transform="rotate(${i * 37} ${CX + dx} ${y})"/>`)
           .join('')}</g>`
       : ''
   // One ring of light leaves the companion when the level goes up. It starts invisible by design: it is
   // a flourish, not content, and a surface that holds the frame still shows it at the frame it is time-locked to.
   const ring =
     n.levelUpAt !== undefined && sinceLevelUp >= 0 && sinceLevelUp * 1000 < RING_MS && n.isCalm !== true
-      ? `<circle class="ring" cx="${bx}" cy="50" r="14" fill="none" stroke="${THEME.color.amber}" stroke-width="2" opacity="0"/>`
+      ? `<circle class="ring" cx="${CX}" cy="50" r="14" fill="none" stroke="${THEME.color.amber}" stroke-width="2" opacity="0"/>`
       : ''
-  // Light: the lamp warms the desk and the companion's near side, the screen cools its far side
-  // while it works, and the window throws the hour's colour onto the desk.
-  const lampColor = LAMP_LIGHT[n.decor.lamp] ?? '#F4C26B'
-  const warmth =
-    `<radialGradient id="dp"><stop offset="0" stop-color="${lampColor}" stop-opacity=".35"/><stop offset="1" stop-color="${lampColor}" stop-opacity="0"/></radialGradient>` +
-    '<g class="lit"><ellipse cx="50" cy="79" rx="46" ry="5" fill="url(#dp)"/></g>'
-  const rims =
-    `<radialGradient id="wr"><stop offset="0" stop-color="${lampColor}" stop-opacity=".28"/><stop offset="1" stop-color="${lampColor}" stop-opacity="0"/></radialGradient>` +
-    `<g class="lit"><ellipse cx="${CX - 22}" cy="48" rx="16" ry="24" fill="url(#wr)"/></g>` +
-    (isTyping
-      ? '<radialGradient id="cr"><stop offset="0" stop-color="#7FD6E0" stop-opacity=".3"/><stop offset="1" stop-color="#7FD6E0" stop-opacity="0"/></radialGradient>' +
-        `<ellipse cx="${CX + 24}" cy="50" rx="16" ry="22" fill="url(#cr)"/>`
-      : '')
-  // Opacity sits on a wrapper because the CSS animation's opacity replaces the element's own.
-  const spill = (
-    [
-      ['dawn', '#F7B08A', 0.14],
-      ['daysky', '#FFF1C9', 0.14],
-      ['dusk', '#E8825A', 0.14],
-      ['night', '#8FA8FF', 0.08],
-    ] as const
-  )
-    .map(([cls, color, alpha]) => `<g opacity="${alpha}"><path class="${cls}" d="M214 76h112l-26 20h-112z" fill="${color}"/></g>`)
-    .join('')
-  const shade = (cx: number, rx: number) => `<ellipse cx="${cx}" cy="76.6" rx="${rx}" ry="1.6" fill="#000" opacity=".3"/>`
-  const [lampX, lampRx] = LAMP_FOOT[n.decor.lamp] ?? [0, 0]
-  const shadows =
-    (lampRx > 0 ? shade(lampX, lampRx) : '') +
-    shade(71, 9) +
-    shade(178, SCREEN_FOOT[n.decor.computer] ?? 25) +
-    shade(354, 11) +
-    (n.isChestReady ? shade(384, 13) : '')
-  const vignette =
-    `<radialGradient id="vg" cx=".5" cy=".45" r=".75"><stop offset=".6" stop-color="${THEME.color.card}" stop-opacity="0"/><stop offset="1" stop-color="${THEME.color.card}" stop-opacity=".55"/></radialGradient>` +
-    `<rect x="${-side}" width="${400 + 2 * side}" height="96" rx="10" fill="url(#vg)"/>`
-  const header =
-    side === 0
-      ? '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 96" width="400" height="96">'
-      : `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-side} 0 ${400 + 2 * side} 96" ` +
-        `width="${Math.round(((400 + 2 * side) * WIDE_HEIGHT) / 96)}" height="${WIDE_HEIGHT}" preserveAspectRatio="xMidYMid slice">`
+  const standX = COMPANION_AT[0] - 20
+  const stand = `<rect x="${standX}" y="135" width="40" height="6.5" rx="2.5" fill="${standTone}" stroke="#3F3F46"/>`
+  // The companion is built around its own anchor and set on the stand as one group.
+  const companion = `<g transform="translate(${COMPANION_AT[0]} ${COMPANION_AT[1]}) scale(${COMPANION_ZOOM}) translate(${-CX} ${-(BASE - 0.5)})">${mascot}${confetti}${thoughts}${ring}${waiting}</g>`
+  const pane =
+    '<rect x="376" y="22" width="156" height="110" rx="5" fill="#523B32"/>' +
+    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter, n.now, n.decor.view) +
+    '<line x1="454" y1="28" x2="454" y2="126" stroke="#523B32" stroke-width="3.8"/>' +
+    '<line x1="382" y1="78" x2="526" y2="78" stroke="#523B32" stroke-width="3.8"/>' +
+    '<rect x="370" y="128" width="168" height="6" rx="2" fill="#63483D"/>' +
+    (isWinter ? '<path d="M371 128q10-3 20-1t22 0 24-1 26 .4 24-.6 22 .8 26-.4 18 .6l-2 2.6h-178z" fill="#DCE4EF" opacity=".85"/>' : '')
 
   return (
-    header +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${left} 0 ${span.toFixed(2)} ${THEME.room.height}" width="${shownWidth}" height="${shownHeight}" preserveAspectRatio="xMidYMid slice">` +
     `<style>${style}</style>` +
     '<defs><linearGradient id="mb" x1="0" y1="0" x2="0" y2="1">' +
-    `<stop offset="0" stop-color="${stage.light}"/><stop offset="1" stop-color="${stage.body}"/></linearGradient>` +
-    `<clipPath id="room"><rect x="${-side}" width="${400 + 2 * side}" height="96" rx="10"/></clipPath></defs>` +
-    '<g clip-path="url(#room)">' +
-    `<rect x="${-side}" y="0" width="${400 + 2 * side}" height="96" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
-    // Faint panel lines give the wall a surface, so the flanks are not flat.
-    `<path d="${Array.from({ length: Math.floor((400 + 2 * side) / 50) + 1 }, (_, i) => `M${-side + i * 50} 0v76`).join('')}" stroke="#FFFFFF" stroke-width=".7" opacity=".05"/>` +
-    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter, n.now, n.decor.view) +
-    flowersArt(n.quests, lock) +
-    petArt(n.decor.pet) +
-    visitorArt(n.visitor) +
-    lanterns +
-    clockArt() +
-    crest +
+    `<stop offset="0" stop-color="${stage.light}"/><stop offset="1" stop-color="${stage.body}"/></linearGradient></defs>` +
+    `<rect x="${left}" y="0" width="${span.toFixed(2)}" height="138" fill="${WALLS[n.decor.wall] ?? '#1A1D29'}"/>` +
+    `<g opacity=".03" stroke="#fff" stroke-width="1">${seams}</g>` +
+    `<rect x="${left}" y="138" width="${span.toFixed(2)}" height="27" fill="${floorTone}"/>` +
+    string +
     shelf +
-    // The desk has a lit top where things stand, a bevelled lip and a darker front.
-    `<rect x="${-side}" y="76" width="${400 + 2 * side}" height="20" fill="${deskFront}"/>` +
-    `<rect x="${-side}" y="76" width="${400 + 2 * side}" height="6" fill="${deskTop}"/>` +
-    `<rect x="${-side}" y="82" width="${400 + 2 * side}" height="1.4" fill="${mix(deskTop, '#FFFFFF', 0.16)}"/>` +
-    `<path d="M40 90h70M240 91h90" stroke="${deskGrain}" stroke-width=".9" opacity=".7"/>` +
-    spill +
-    (isBusy
-      ? '<radialGradient id="cs"><stop offset="0" stop-color="#7FD6E0" stop-opacity=".42"/><stop offset="1" stop-color="#7FD6E0" stop-opacity="0"/></radialGradient>' +
-        '<ellipse cx="178" cy="79" rx="38" ry="5" fill="url(#cs)"/>'
-      : '') +
-    warmth +
-    shadows +
+    pennant +
     lampArt(n.decor.lamp) +
-    mugArt(n.decor.mug, n.tier) +
-    computerArt(n.decor.computer, isTyping, agent) +
-    mascot +
-    confetti +
-    working +
-    helpersArt(n.helpers, lock) +
-    rims +
-    plantArt(n.decor.plant) +
-    ring +
-    vignette +
+    pane +
+    bulbs +
+    placed(flowersArt(n.quests, lock), [232, 70], [394, 128], 1.3) +
+    petArt(n.decor.pet) +
+    placed(visitorArt(n.visitor), [290, 70], [466, 128], 1.2) +
+    placed(clockArt(), [CLOCK_X, CLOCK_Y], [625, 54], 1.4) +
     chest +
-    waiting +
-    '</g></svg>'
+    stand +
+    companion +
+    computerArt(n.decor.computer, isTyping, agent) +
+    paws +
+    placed(helpersArt(n.helpers, lock), [238, 81], [360, 141.5], 1.3) +
+    placed(mugArt(n.decor.mug, n.tier), [70, 76], [574, 138], 1.5) +
+    plantArt(n.decor.plant) +
+    '</svg>'
   )
 }
 

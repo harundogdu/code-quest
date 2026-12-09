@@ -53,8 +53,8 @@ export const GOLDEN: ReadonlyArray<readonly [string, Omit<Nook, 'decor'>, Part]>
   ['waiting', base(at(5, 12, 14), { isWorking: true, isWaiting: true, level: 5 }), {}],
   ['calm', base(at(5, 12, 14), { isCalm: true, level: 21 }), {}],
   ['ring', base(at(5, 12, 14), { levelUpAt: at(5, 12, 14) - 400, level: 5 }), {}],
-  ['wide', base(at(5, 12, 14), { isWide: true, level: 21 }), {}],
-  ['wide night winter', base(at(11, 15, 23), { isWide: true, level: 30, helpers: 3, isChestReady: true }), {}],
+  ['wide', base(at(5, 12, 14), { width: 900, level: 21 }), {}],
+  ['wide night winter', base(at(11, 15, 23), { width: 900, level: 30, helpers: 3, isChestReady: true }), {}],
   ['asleep', base(at(5, 12, 14), { activeAt: at(5, 12, 14) - 20 * 60 * 1000, level: 12 }), {}],
   ['helpers', base(at(5, 12, 14), { helpers: 2, tier: 14, level: 4 }), {}],
   ...(['robin', 'snail', 'hedgehog', 'butterfly'] as const).map((visitor): readonly [string, Omit<Nook, 'decor'>, Part] => [

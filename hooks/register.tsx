@@ -19,10 +19,10 @@ import {
   keepsakesOf,
   nookSvg,
   podiumSvg,
-  WIDE_HEIGHT,
   readRoomCode,
   relicsSvg,
   roomCodeOf,
+  roomSizeOf,
   shareCardSvg,
   sightingsAt,
   skyEventOf,
@@ -1504,6 +1504,9 @@ const pressCopyRoom = async ($: EngineInterface, surface: RenderSurface) => {
   await update($, note, () => (isCopied ? `Room code copied: ${code}` : `Your room code: ${code}`))
 }
 
+// The band in an editor calls the companion's part Avatar, as the picture's own panel does; the terminal keeps its word.
+const PART_LABEL: Partial<Record<Slot, string>> = { species: 'Avatar' }
+
 const optionName = (slot: Slot, id: string) => DECOR.find(entry => entry.slot === slot)?.options.find(option => option.id === id)?.name ?? id
 
 // What a visit shows in words, for the band beside the picture and for the terminal without one.
@@ -1731,6 +1734,8 @@ type BandInput = {
   /** The terminal's Room tab carries its Customize button at the tab row's end; the band's parts are always shown. */
   tabEnd: RenderElement | null
   v: View
+  /** The way into a friend's room, at the end of the tab row while the Room tab is open; the parts row has no room for it. */
+  visit: { isAsking: boolean; onPress: () => Promise<void> } | null
 }
 
 // The egg is everyone's; after it the glyph is the chosen species' own.
@@ -1880,13 +1885,12 @@ const rowOf = (ui: Ui, key: string, children: readonly RenderElement[]) => (
 )
 
 // The header is a column of rows chosen from the cells each part takes, so nothing is dropped and the row count is
-// known to the tests. Row A is the level and the title; row B the pace, the
+// known to the tests. Row A is the level, which comes first, and the title; row B the pace, the
 // context, the share button and the height switch with what is waiting to be taken; row C the XP bar stretched over
 // what is free, its figures and the state. A and B share one row when they fit with a short title; B goes onto a row
 // of its own, or two, when they do not.
 const headerRows = (ui: Ui, b: BandInput): RenderElement[] => {
   const room = b.columns - EDGE_CELLS
-  const glyph = glyphUnit(ui, b)
   const level = levelUnit(ui, b.v)
   const title: Unit = {
     cells: cellsOf(b.label),
@@ -1905,7 +1909,7 @@ const headerRows = (ui: Ui, b: BandInput): RenderElement[] => {
   // The pace, the context and the share button lead; the switch and what is waiting to be taken end the row.
   const lead = [pace, ctx, shareUnit(ui, b)].filter((unit): unit is Unit => unit !== null)
   const end = [switcher, slot].filter((unit): unit is Unit => unit !== null)
-  const isMerged = spanOf([glyph, level, { ...title, cells: Math.min(title.cells, TITLE_MERGE_CELLS) }]) + 1 + spanOf([...lead, ...end]) <= room
+  const isMerged = spanOf([level, { ...title, cells: Math.min(title.cells, TITLE_MERGE_CELLS) }]) + 1 + spanOf([...lead, ...end]) <= room
   const spacer = <ui.Box key="spacer" flexGrow={1} />
   const state = stateUnit(ui, b)
   const xp: Unit = {
@@ -1920,7 +1924,7 @@ const headerRows = (ui: Ui, b: BandInput): RenderElement[] => {
   const bar = b.bar(barPx)
   const rowC = rowOf(ui, 'header-xp', [...(bar === null ? [] : [bar]), xp.el, state.el])
   if (isMerged) {
-    return [rowOf(ui, 'header-top', [glyph.el, level.el, title.el, spacer, ...lead.map(unit => unit.el), ...end.map(unit => unit.el)]), rowC]
+    return [rowOf(ui, 'header-top', [level.el, title.el, spacer, ...lead.map(unit => unit.el), ...end.map(unit => unit.el)]), rowC]
   }
   // Pack B left to right into rows that hold the cells they are given; whole on one row, the switch sits at its end.
   const packed: Unit[][] = []
@@ -1940,7 +1944,7 @@ const headerRows = (ui: Ui, b: BandInput): RenderElement[] => {
     ),
   )
 
-  return [rowOf(ui, 'header-top', [glyph.el, level.el, title.el]), ...rowsB, rowC]
+  return [rowOf(ui, 'header-top', [level.el, title.el]), ...rowsB, rowC]
 }
 
 // The level, the title, the pace and the controls, then the XP bar with its figures and the state.
@@ -2016,7 +2020,7 @@ const miniRow = (ui: Ui, b: BandInput) => {
 // A segmented control: the open tab is the plain button and the others are dim. Counts are part of the label.
 // rowGap "sm" is 0 cells in VS Code and the terminal; the desktop app spaces it, as its Buttons stand taller than a row.
 // The terminal has one row for it: the counts go first when the Buttons do not fit with them, and the version
-// shows only where it fits, so the row never wraps because of it.
+// shows only where it fits, so the row never wraps because of it. The band in an editor has no version in its tab row.
 type TabsFit = { hasCounts: boolean; hasVersion: boolean }
 const VERSION_LABEL = `code-quest v${VERSION}`
 const CUSTOMIZE_CELLS = 15
@@ -2029,6 +2033,16 @@ const tabsFitOf = (b: BandInput): TabsFit => {
   return { hasCounts, hasVersion: b.tabEnd === null && b.columns >= ROOMY_COLUMNS && tabsSpan(b, hasCounts) + 2 + cellsOf(VERSION_LABEL) <= b.columns }
 }
 
+// The way into a friend's room says "Visit a friend" where the tab row holds it beside the tabs, and "Visit" where it
+// would only wrap onto a row of its own; "Cancel visit" while the code field is open.
+const VISIT_LABEL = 'Visit a friend'
+const visitLabelOf = (b: BandInput) =>
+  b.visit?.isAsking === true
+    ? 'Cancel visit'
+    : tabsSpan(b, true) + 1 + buttonCells(VISIT_LABEL) <= b.columns - EDGE_CELLS
+      ? VISIT_LABEL
+      : 'Visit'
+
 const tabsRow = (ui: Ui, b: BandInput, fit?: TabsFit) => (
   <ui.Box key="tabs" flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
     {tabLabels(b, fit?.hasCounts).map(([id, label]) => (
@@ -2036,10 +2050,13 @@ const tabsRow = (ui: Ui, b: BandInput, fit?: TabsFit) => (
     ))}
     <ui.Box flexGrow={1} />
     {b.tabEnd}
-    {(fit === undefined ? b.tabEnd === null && tabsSpan(b, true) + 2 + cellsOf(VERSION_LABEL) <= b.columns : fit.hasVersion) && (
+    {fit?.hasVersion === true && (
       <ui.Text mono dimColor>
         {VERSION_LABEL}
       </ui.Text>
+    )}
+    {b.visit !== null && (
+      <ui.Button key="visit-open" label={visitLabelOf(b)} dimColor onPress={b.visit.onPress} />
     )}
   </ui.Box>
 )
@@ -2391,6 +2408,8 @@ export const register: Register = on => {
     // While the share panel is up no tab is the open one: the panel is in the tab body's place.
     const open: Tab = mode !== 'full' || isShareOpen ? 'none' : shownTab === 'none' ? (hasArt ? 'room' : 'none') : shownTab
     const showsScene = hasArt && !isShareOpen && (mode === 'room' || (mode === 'full' && (open === 'room' || guest !== null)))
+    // The room is drawn for the slot's width, so its sides and its height follow the panel.
+    const roomPx = e.props.bodyColumns * THEME.px.cell
     // A friend's room is shown as it stands at rest, every lantern lit for the visit.
     const scene = !showsScene ? '' : guest !== null ? sceneOf({
       level: guest.level,
@@ -2409,7 +2428,7 @@ export const register: Register = on => {
       helpers: 0,
       visitor: guestOnSill?.id ?? null,
       isCalm: calm,
-      isWide: true,
+      width: roomPx,
     }) : sceneOf({
       level: v.level,
       now,
@@ -2432,11 +2451,20 @@ export const register: Register = on => {
       isCalm: calm,
       // Only while the ring is drawn: afterwards it is gone from the source, and so from the scene's key.
       levelUpAt: lastLevelUp > 0 && now - lastLevelUp < RING_MS ? lastLevelUp : undefined,
-      isWide: true,
+      width: roomPx,
     })
 
     // The band has little height in an editor, so every panel is a handful of one-line rows.
     const isCustomOpen = await read($, isCustomizing)
+    const isAsking = await read($, isVisitOpen)
+    const visitOpen = (
+      <Button
+        key="visit-open"
+        label={isAsking ? 'Cancel visit' : VISIT_LABEL}
+        dimColor
+        onPress={guarded($, () => update($, isVisitOpen, was => !was))}
+      />
+    )
 
     let panel: RenderElement | null = null
     if (open === 'quests') {
@@ -2727,32 +2755,24 @@ export const register: Register = on => {
       // level it opens at.
       const held = await read($, decorSlot)
       const entry = DECOR.find(item => item.slot === held) ?? (hasArt ? undefined : DECOR[0])
-      const isAsking = await read($, isVisitOpen)
       const copyRoom = (
         <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
       )
-      const visitOpen = (
-        <Button
-          key="visit-open"
-          label={isAsking ? 'Cancel visit' : 'Visit a friend'}
-          dimColor
-          onPress={guarded($, () => update($, isVisitOpen, was => !was))}
-        />
-      )
       panel = !hasArt && !isCustomOpen ? null : (
         <Box flexDirection="column" rowGap="sm">
-          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-            {DECOR.map(item => (
-              <Button
-                key={`decor-part-${item.slot}`}
-                label={hasArt || isPlain ? item.label : `${THEME.part[item.slot]} ${item.label}`}
-                dimColor={item.slot !== entry?.slot}
-                onPress={guarded($, () => update($, decorSlot, was => (hasArt && was === item.slot ? '' : item.slot)))}
-              />
-            ))}
-            {hasArt && <Box flexGrow={1} />}
+          {/* The parts at the start of the row and the room code at its end; narrower than both, the row wraps. */}
+          <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap" rowGap="sm">
+            <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm" flexShrink={1}>
+              {DECOR.map(item => (
+                <Button
+                  key={`decor-part-${item.slot}`}
+                  label={hasArt ? (PART_LABEL[item.slot] ?? item.label) : isPlain ? item.label : `${THEME.part[item.slot]} ${item.label}`}
+                  dimColor={item.slot !== entry?.slot}
+                  onPress={guarded($, () => update($, decorSlot, was => (hasArt && was === item.slot ? '' : item.slot)))}
+                />
+              ))}
+            </Box>
             {hasArt && copyRoom}
-            {hasArt && visitOpen}
           </Box>
           {isAsking ? (
             <Input
@@ -2941,6 +2961,10 @@ export const register: Register = on => {
           />
         ) : null,
       v,
+      visit:
+        hasArt && mode === 'full' && open === 'room' && guest === null
+          ? { isAsking, onPress: guarded($, () => update($, isVisitOpen, was => !was)) }
+          : null,
     }
 
     // The terminal's band is cut to its height before anything else is drawn; the other surfaces scroll what is taller.
@@ -3073,7 +3097,7 @@ export const register: Register = on => {
             scene,
             guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${named} companion's room`,
             undefined,
-            WIDE_HEIGHT,
+            roomSizeOf(roomPx).height,
           )}
         {framed}
         {crewStrip}
