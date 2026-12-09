@@ -32,7 +32,7 @@ export const THEME = {
   band: { budget: 300, row: 18 }, // px a band may take before the panel scrolls, and one text row
 } as const
 
-export const VERSION = '0.14.0'
+export const VERSION = '0.14.1'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with

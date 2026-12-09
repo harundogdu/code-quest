@@ -1748,7 +1748,7 @@ const headerRow = (ui: Ui, b: BandInput) => {
   const isNarrow = b.columns < ROOMY_COLUMNS
 
   return (
-    <ui.Box key="header" flexDirection="row" alignItems="center" gap={1} flexWrap={isNarrow ? 'wrap' : undefined}>
+    <ui.Box key="header" flexDirection="row" alignItems="center" gap={1}>
       {!isNarrow && <ui.Text>{THEME.stage[b.stage.name]}</ui.Text>}
       {levelPill(ui, b.v)}
       {!isNarrow && (
@@ -1781,7 +1781,7 @@ const miniRow = (ui: Ui, b: BandInput) => {
   const pace = pacePill(ui, b)
 
   return (
-    <ui.Box key="mini" flexDirection="row" alignItems="center" gap={1} flexWrap={isNarrow ? 'wrap' : undefined}>
+    <ui.Box key="mini" flexDirection="row" alignItems="center" gap={1}>
       {!isNarrow && <ui.Text>{THEME.stage[b.stage.name]}</ui.Text>}
       {levelPill(ui, b.v)}
       {b.bar}
@@ -1803,8 +1803,9 @@ const miniRow = (ui: Ui, b: BandInput) => {
 }
 
 // A segmented control: the open tab is the plain button and the others are dim. Counts are part of the label.
+// rowGap "sm" is 0 cells in VS Code and the terminal; the desktop app spaces it, as its Buttons stand taller than a row.
 const tabsRow = (ui: Ui, b: BandInput) => (
-  <ui.Box key="tabs" flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+  <ui.Box key="tabs" flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
     {tabLabels(b).map(([id, label]) => (
       <ui.Button key={`tab-${id}`} label={label} dimColor={b.open !== id} onPress={b.acts.tab(id)} />
     ))}
@@ -2121,7 +2122,7 @@ export const register: Register = on => {
     let panel: RenderElement | null = null
     if (open === 'quests') {
       panel = (
-        <Box flexDirection="column">
+        <Box flexDirection="column" rowGap="sm">
           {v.quests.map(quest => (
             <Box
               key={quest.id}
@@ -2180,7 +2181,7 @@ export const register: Register = on => {
       const wall = gallerySvg(v)
       const shelfBook = findsSvg(foundNow)
       panel = (
-        <Box flexDirection="column">
+        <Box flexDirection="column" rowGap="sm">
           {art(wall.source, `${owned} of ${BADGES.length} badges earned`, wall.width, wall.height)}
           {!hasArt &&
             BADGES.map(badge => (
@@ -2233,7 +2234,7 @@ export const register: Register = on => {
         ) : null
       panel =
         joined === null ? (
-          <Box flexDirection="column">
+          <Box flexDirection="column" rowGap="sm">
             <Text>Join the global leaderboard. Only your nickname, level, XP, streak and badge count are shared.</Text>
             <Input
               key="nickname"
@@ -2248,7 +2249,7 @@ export const register: Register = on => {
             />
           </Box>
         ) : (
-          <Box flexDirection="column">
+          <Box flexDirection="column" rowGap="sm">
             <Box flexDirection="row" alignItems="center" gap={1}>
               <Button key="period-week" label="This week" dimColor={period !== 'week'} onPress={guarded($, () => loadBoard($, 'week'))} />
               <Button key="period-all" label="All time" dimColor={period !== 'all'} onPress={guarded($, () => loadBoard($, 'all'))} />
@@ -2263,21 +2264,21 @@ export const register: Register = on => {
               <Text dimColor>{period === 'week' ? 'Nobody has scored this week yet. Be the first.' : 'Nobody has scored yet. Be the first.'}</Text>
             ) : hasArt ? (
               // The first three stand on the podium; the places after them read down beside it.
-              <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap">
+              <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap" rowGap="sm">
                 {art(
                   podiumSvg(shown.rows.slice(0, 3).map(row => ({ ...row, isMe: row.name === joined.name }))),
                   `Podium: ${shown.rows.slice(0, 3).map(row => `${row.rank}. ${row.name}, ${row.xp} XP`).join('; ')}`,
                   PODIUM_WIDTH,
                   PODIUM_HEIGHT,
                 )}
-                <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={30}>
+                <Box flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1} minWidth={30}>
                   {shown.rows.slice(3, 3 + PODIUM_LIST).map(row => rankRow(row))}
                   {mine}
                   {alone}
                 </Box>
               </Box>
             ) : (
-              <Box flexDirection="column">
+              <Box flexDirection="column" rowGap="sm">
                 {shown.rows.slice(0, RANK_ROWS).map(row => rankRow(row))}
                 {mine}
                 {alone}
@@ -2292,8 +2293,8 @@ export const register: Register = on => {
       const entry = DECOR.find(item => item.slot === held) ?? DECOR[0]
       const isAsking = await read($, isVisitOpen)
       panel = (
-        <Box flexDirection="column">
-          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+        <Box flexDirection="column" rowGap="sm">
+          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
             {DECOR.map(item => (
               <Button
                 key={`decor-part-${item.slot}`}
@@ -2302,14 +2303,6 @@ export const register: Register = on => {
                 onPress={guarded($, () => update($, decorSlot, () => item.slot))}
               />
             ))}
-            <Box flexGrow={1} />
-            <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
-            <Button
-              key="visit-open"
-              label={isAsking ? 'Cancel visit' : 'Visit a friend'}
-              dimColor
-              onPress={guarded($, () => update($, isVisitOpen, was => !was))}
-            />
           </Box>
           {isAsking ? (
             <Input
@@ -2327,7 +2320,7 @@ export const register: Register = on => {
             />
           ) : (
             entry !== undefined && (
-              <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap">
+              <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
                 {entry.options.map(option => {
                   const isWorn = room[entry.slot] === option.id
                   const isLocked = option.level > v.level
@@ -2344,6 +2337,15 @@ export const register: Register = on => {
               </Box>
             )
           )}
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
+            <Button
+              key="visit-open"
+              label={isAsking ? 'Cancel visit' : 'Visit a friend'}
+              dimColor
+              onPress={guarded($, () => update($, isVisitOpen, was => !was))}
+            />
+          </Box>
         </Box>
       )
     } else if (open === 'chest' && !v.isChestReady) {
@@ -2359,7 +2361,7 @@ export const register: Register = on => {
       ) : (
         <Box flexDirection="row" alignItems="center" gap={2}>
           {art(chestSvg(won, found?.id), found === undefined ? `The chest held ${won} XP` : `The chest held ${won} XP and a ${found.name}`, 112, 84)}
-          <Box flexDirection="column">
+          <Box flexDirection="column" rowGap="sm">
             <Text bold color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
             {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`and a ${findLine(found)}. It is on your shelf now.`}</Text>}
             <Text dimColor>A new chest waits on the sill tomorrow.</Text>
@@ -2439,7 +2441,7 @@ export const register: Register = on => {
       .join(' · ')
     const crewStrip =
       team.rows.length === 0 ? null : (
-        <Box flexDirection="column">
+        <Box flexDirection="column" rowGap="sm">
           {team.rows.slice(0, CREW_ROWS).map(row => (
             <Box key={`agent-${row.id}`} flexDirection="row" gap={1}>
               <Text color={row.isRunning ? 'claude' : undefined} dimColor={!row.isRunning}>
@@ -2464,7 +2466,7 @@ export const register: Register = on => {
     const isFramed = open === 'badges' || open === 'ranks' || open === 'chest' || guest !== null
     const framed =
       panel === null ? null : hasArt && isFramed ? (
-        <Box flexDirection="column" borderStyle="round" borderColor={THEME.color.line} paddingX={1}>
+        <Box flexDirection="column" rowGap="sm" borderStyle="round" borderColor={THEME.color.line} paddingX={1}>
           {panel}
         </Box>
       ) : (
@@ -2489,7 +2491,7 @@ export const register: Register = on => {
     // Full is the header, the tabs and the open tab; Room is the header and the room; 1-Line is one row.
     // A friend's visit keeps the picture where there is one, and the way home in every height.
     return (
-      <Box flexDirection="column">
+      <Box flexDirection="column" rowGap="sm">
         {waitRow}
         {mode === 'line' ? miniRow(ui, band) : headerRow(ui, band)}
         {mode === 'full' && tabsRow(ui, band)}
@@ -2537,7 +2539,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="row" alignItems="center" gap={2} borderStyle="round" borderColor="warning" paddingX={1}>
         {picture}
-        <Box flexDirection="column">
+        <Box flexDirection="column" rowGap="sm">
           <Text bold color="warning">{title}</Text>
           {recap.levelUp > 0 && recap.badges.length > 0 && <Text>{`New badge: ${names}`}</Text>}
           {recap.levelUp > 0 && stageOf(recap.levelUp).from === recap.levelUp && recap.levelUp > 1 && (
