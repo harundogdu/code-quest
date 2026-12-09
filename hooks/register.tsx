@@ -38,6 +38,8 @@ import {
   xpTextBar,
 } from './art'
 import type { Nook, Podium, Rarity, SkyEvent, Slot, Stage, Visit, WallItem } from './art'
+import { TERM, TERM_TEXT_COL, cellsOf, questName, questsLine, sceneRows, statusLine, termPlanOf } from './terminal'
+import type { Line, QuestInput, SceneRow, StatusInput } from './terminal'
 import type { AgentWork, BadgeFilter, Board, BoardRow, Collapse, Counts, Crew, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
 
 // ---------------------------------------------------------------- rules
@@ -1371,6 +1373,16 @@ const setCtx = async ($: EngineInterface, isShown: boolean) => {
   await $.store.set(CTX_KEY, isShown)
 }
 
+// NO_COLOR is on when it is set to anything (no-color.org). A terminal that says so wants no emoji either; an engine that
+// cannot answer is no reason to draw less, so the band then goes by its width alone.
+const isColorless = async ($: EngineInterface) => {
+  try {
+    return ((await $.env.get('NO_COLOR')) ?? '') !== ''
+  } catch {
+    return false
+  }
+}
+
 // Calm pauses every loop in the room, for the person who finds the movement distracting. Off until asked.
 const CALM_KEY = 'calm'
 
@@ -1712,11 +1724,11 @@ type BandInput = {
   v: View
 }
 
-const tabLabels = (b: BandInput) =>
+const tabLabels = (b: BandInput, hasCounts = true) =>
   [
     ['room', 'Room'],
-    ['quests', `Quests ${b.v.quests.filter(quest => quest.isClaimed).length}/${QUESTS_A_DAY}${b.ready.length > 0 ? ' ●' : ''}`],
-    ['badges', `Badges ${b.owned}/${BADGES.length}`],
+    ['quests', `Quests${hasCounts ? ` ${b.v.quests.filter(quest => quest.isClaimed).length}/${QUESTS_A_DAY}` : ''}${b.ready.length > 0 ? ' ●' : ''}`],
+    ['badges', `Badges${hasCounts ? ` ${b.owned}/${BADGES.length}` : ''}`],
     ['ranks', 'Ranks'],
   ] as const
 
@@ -1877,18 +1889,77 @@ const miniRow = (ui: Ui, b: BandInput) => {
 
 // A segmented control: the open tab is the plain button and the others are dim. Counts are part of the label.
 // rowGap "sm" is 0 cells in VS Code and the terminal; the desktop app spaces it, as its Buttons stand taller than a row.
-const tabsRow = (ui: Ui, b: BandInput) => (
+// The terminal has one row for it: the counts go first when the Buttons do not fit with them, and the version
+// shows only where it fits, so the row never wraps because of it.
+type TabsFit = { hasCounts: boolean; hasVersion: boolean }
+const VERSION_LABEL = `code-quest v${VERSION}`
+const CUSTOMIZE_CELLS = 15
+const tabsFitOf = (b: BandInput): TabsFit => {
+  // A Button is its label in `[ ]`; the spacer between the Buttons and what follows costs a gap on each side.
+  const span = (counted: boolean) => tabLabels(b, counted).reduce((sum, [, label]) => sum + cellsOf(label) + 4, 0) + tabLabels(b).length - 1
+  const hasCounts = span(true) + (b.tabEnd === null ? 0 : CUSTOMIZE_CELLS + 2) <= b.columns
+
+  return { hasCounts, hasVersion: b.tabEnd === null && b.columns >= ROOMY_COLUMNS && span(hasCounts) + 2 + cellsOf(VERSION_LABEL) <= b.columns }
+}
+
+const tabsRow = (ui: Ui, b: BandInput, fit?: TabsFit) => (
   <ui.Box key="tabs" flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-    {tabLabels(b).map(([id, label]) => (
+    {tabLabels(b, fit?.hasCounts).map(([id, label]) => (
       <ui.Button key={`tab-${id}`} label={label} dimColor={b.open !== id} onPress={b.acts.tab(id)} />
     ))}
     <ui.Box flexGrow={1} />
     {b.tabEnd}
-    {b.columns >= ROOMY_COLUMNS && b.tabEnd === null && (
+    {(fit === undefined ? b.columns >= ROOMY_COLUMNS && b.tabEnd === null : fit.hasVersion) && (
       <ui.Text mono dimColor>
-        {`code-quest v${VERSION}`}
+        {VERSION_LABEL}
       </ui.Text>
     )}
+  </ui.Box>
+)
+
+// ---------------------------------------------------------------- the terminal's rows
+
+// A row of coloured parts in one Text, which cuts at the edge instead of wrapping onto a second row.
+const lineText = (ui: Ui, key: string, line: Line) => (
+  <ui.Text key={key} wrap="truncate-end">
+    {line.map((seg, i) => (
+      <ui.Text key={`${key}-${i}`} color={seg.color} bold={seg.isBold} dimColor={seg.isDim}>
+        {seg.text}
+      </ui.Text>
+    ))}
+  </ui.Text>
+)
+
+// A row with the one thing waiting to be taken at its end; the line was fitted to what the Button leaves.
+const termRow = (ui: Ui, key: string, line: Line, slot: RenderElement | null) => (
+  <ui.Box key={key} flexDirection="row" gap={slot === null ? 0 : 1}>
+    <ui.Box flexShrink={1}>{lineText(ui, `${key}-line`, line)}</ui.Box>
+    {slot}
+  </ui.Box>
+)
+
+// The room in characters beside its status: the art and the glyph gutter have fixed widths, so no emoji can push
+// the text out of its column.
+const termSceneRow = (ui: Ui, key: string, row: SceneRow, slot: RenderElement | null) => (
+  <ui.Box key={key} flexDirection="row">
+    <ui.Box width={TERM.artCells + TERM.artGap} flexShrink={0}>
+      {lineText(ui, `${key}-art`, row.art)}
+    </ui.Box>
+    <ui.Box width={TERM.glyphCells + TERM.glyphGap} flexShrink={0}>
+      <ui.Text color={row.glyphColor}>{row.glyph}</ui.Text>
+    </ui.Box>
+    <ui.Box flexShrink={1}>{lineText(ui, `${key}-text`, row.text)}</ui.Box>
+    {slot !== null && <ui.Box flexShrink={0} paddingLeft={1}>{slot}</ui.Box>}
+  </ui.Box>
+)
+
+// A terminal has no buttons for the heights, so the last row of the room names the commands.
+const termHintRow = (ui: Ui) => (
+  <ui.Box key="hint" flexDirection="row">
+    <ui.Box width={TERM_TEXT_COL} flexShrink={0} />
+    <ui.Text dimColor wrap="truncate-end">
+      {TERM.hint}
+    </ui.Text>
   </ui.Box>
 )
 
@@ -2148,6 +2219,8 @@ export const register: Register = on => {
     const joined = await read($, seat)
     const isRoomy = e.props.bodyColumns >= 64
     const hasArt = e.surface !== 'terminal'
+    // Colourless terminals, and ones too narrow for the art, get no emoji and no room. Only the terminal is asked.
+    const isPlain = !hasArt && (e.props.bodyColumns < TERM.plainBelow || (await isColorless($)))
     const { Box, Button, Code, Input, Progress, Text } = $.ui.resolve(e)
     const art = (source: string, alt: string, width?: number, height?: number): RenderElement | null => {
       if (!hasArt) {
@@ -2166,6 +2239,8 @@ export const register: Register = on => {
     const room = await read($, decor)
     const foundNow = toFinds(await read($, finds))
     const team = await read($, crew)
+    // The agents' rows: one each up to the limit, and one for the tally of the ones that are over or done.
+    const crewRows = team.rows.length === 0 ? 0 : Math.min(team.rows.length, CREW_ROWS) + (team.rows.length > CREW_ROWS || team.done > 0 || team.stopped > 0 ? 1 : 0)
     const code = await read($, visiting)
     const visit = code === '' ? null : readRoomCode(code)
     const guest = visit === null || visit === 'newer' ? null : visit
@@ -2272,7 +2347,7 @@ export const register: Register = on => {
             </Box>
           ))}
           <Box flexDirection="row" alignItems="center" gap={1}>
-            <Text>🛡</Text>
+            {!isPlain && <Text>🛡</Text>}
             <Box flexGrow={1}>
               <Text dimColor wrap="truncate-end">
                 {restLineOf(v)}
@@ -2296,7 +2371,6 @@ export const register: Register = on => {
       const everyItem = wallItemsOf(v)
       const filtered = filterWall(everyItem, filter)
       const slotPx = e.props.bodyColumns * THEME.px.cell
-      const crewRows = team.rows.length === 0 ? 0 : Math.min(team.rows.length, CREW_ROWS) + (team.rows.length > CREW_ROWS || team.done > 0 || team.stopped > 0 ? 1 : 0)
       const plan = planWall(slotPx, filtered, filter, (waitedOn === '' ? 0 : 1) + (said === '' ? 0 : 1) + crewRows)
       const wall = badgeWallSvg(plan.shown, slotPx, plan.columns, plan.hidden)
       const counts: Record<BadgeFilter, string> = {
@@ -2366,7 +2440,7 @@ export const register: Register = on => {
         return (
           <Box key={`row-${row.rank}-${row.name}`} flexDirection="row" gap={1}>
             <Text dimColor={!hasArt || row.rank > 3} tabular>
-              {!hasArt && row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}
+              {!hasArt && !isPlain && row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}
             </Text>
             <Box flexGrow={1} flexShrink={1}>
               <Text bold={isMe} color={isMe ? 'claude' : undefined} wrap="truncate-end">
@@ -2375,7 +2449,7 @@ export const register: Register = on => {
             </Box>
             <Text dimColor>{`Lv ${row.level}`}</Text>
             <Text tabular>{`${row.xp} XP`}</Text>
-            {(isRoomy || hasArt) && <Text dimColor>{`🔥${row.streak}`}</Text>}
+            {(isRoomy || hasArt) && !isPlain && <Text dimColor>{`🔥${row.streak}`}</Text>}
           </Box>
         )
       }
@@ -2530,7 +2604,7 @@ export const register: Register = on => {
             {DECOR.map(item => (
               <Button
                 key={`decor-part-${item.slot}`}
-                label={`${THEME.part[item.slot]} ${item.label}`}
+                label={isPlain ? item.label : `${THEME.part[item.slot]} ${item.label}`}
                 dimColor={item.slot !== entry?.slot}
                 onPress={guarded($, () => update($, decorSlot, () => item.slot))}
               />
@@ -2733,6 +2807,13 @@ export const register: Register = on => {
       v,
     }
 
+    // The terminal's band is cut to its height before anything else is drawn; the other surfaces scroll what is taller.
+    const plan = hasArt
+      ? null
+      : termPlanOf(mode, e.props.maxRows, isPlain, { hasWait: waitedOn !== '', hasVisit: guest !== null, hasNote: said !== '', crew: crewRows })
+    const crewAllowed = plan === null ? CREW_ROWS + 1 : plan.crew
+    const agentRows = Math.min(team.rows.length, CREW_ROWS, crewAllowed)
+
     // The agents at work, one row each, only while there are any: no tab to open, nothing to press.
     const extra = team.rows.length - CREW_ROWS
     const tally = [
@@ -2743,9 +2824,9 @@ export const register: Register = on => {
       .filter(part => part !== '')
       .join(' · ')
     const crewStrip =
-      team.rows.length === 0 ? null : (
+      agentRows === 0 ? null : (
         <Box flexDirection="column" rowGap="sm">
-          {team.rows.slice(0, CREW_ROWS).map(row => (
+          {team.rows.slice(0, agentRows).map(row => (
             <Box key={`agent-${row.id}`} flexDirection="row" gap={1}>
               <Text color={row.isRunning ? 'claude' : undefined} dimColor={!row.isRunning}>
                 {row.isRunning ? '●' : '◌'}
@@ -2761,7 +2842,7 @@ export const register: Register = on => {
               </Text>
             </Box>
           ))}
-          {tally !== '' && <Text dimColor>{tally}</Text>}
+          {tally !== '' && crewAllowed > agentRows && <Text dimColor>{tally}</Text>}
         </Box>
       )
 
@@ -2792,6 +2873,57 @@ export const register: Register = on => {
           </Box>
         </Box>
       )
+
+    // The terminal has no picture and no height buttons: text rows that fit `maxRows`, the commands named in the room.
+    if (plan !== null) {
+      const slotCells = band.slot !== null && band.slot.type === 'Button' ? cellsOf(band.slot.props.label) + 4 : 0
+      const status: StatusInput = {
+        stage: stage.name,
+        level: v.level,
+        into: v.into,
+        need: v.need,
+        streak: v.streak,
+        combo: v.combo,
+        state: { id: state.id, label: state.label, color: state.color },
+        ctx: band.ctx,
+        quests: { claimed: doneCount, total: QUESTS_A_DAY, isReady: ready.length > 0 },
+        isPlain,
+      }
+      const questRows: QuestInput[] = v.quests.map(quest => ({
+        name: questName(quest.kind),
+        done: quest.done,
+        target: quest.target,
+        isClaimed: quest.isClaimed,
+        isReady: quest.done >= quest.target && !quest.isClaimed,
+      }))
+      const columns = e.props.bodyColumns
+      const statusRow = termRow(ui, 'status', statusLine(status, columns - (slotCells > 0 ? slotCells + 1 : 0), plan.form === 'mini'), band.slot)
+      const rows =
+        plan.form === 'scene'
+          ? [
+              ...sceneRows({ status, pet: room.pet, sky: skyLine }).map((row, i) => termSceneRow(ui, `scene-${i}`, row, i === 2 ? band.slot : null)),
+              termHintRow(ui),
+            ]
+          : [
+              statusRow,
+              plan.form === 'mini' ? null : mode === 'full' ? tabsRow(ui, band, tabsFitOf(band)) : termRow(ui, 'quests', questsLine(status, questRows, columns), null),
+            ]
+
+      return (
+        <Box flexDirection="column" rowGap="sm">
+          {plan.hasWait && waitRow}
+          {rows}
+          {/* A tab body is the Full band's; a visit's row replaces it, and is kept before the agents' rows. */}
+          {guest === null ? (plan.form === 'mini' ? null : framed) : plan.hasVisit && framed}
+          {crewStrip}
+          {plan.hasNote && (
+            <Text color={THEME.color.amber} wrap="truncate-end">
+              {said}
+            </Text>
+          )}
+        </Box>
+      )
+    }
 
     // Full is the header, the tabs and the open tab; Room is the header and the room; 1-Line is one row.
     // A friend's visit keeps the picture where there is one, and the way home in every height.

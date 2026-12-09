@@ -24,10 +24,13 @@ export const THEME = {
     rewardBg: '#4A3A1C', // Text backgroundColor, +XP chip
     gold: ['#FFE08A', '#E8912D'], // medal face, top to bottom
     goldEdge: '#8A4B12',
+    desk: '#8A6A44', // the desk line of the terminal's room
   },
   size: { svgMin: 11, caption: 11, footnote: 12, body: 13, heading: 15, title: 18 },
   radius: { pill: 6, card: 8, chip: 4, bar: 4 },
   stage: { Egg: '🥚', Sprout: '🌱', Bot: '🤖', Drake: '🐲', Legend: '🏆' },
+  // The glyphs of the terminal's status rows: a cup while idle, the streak, the quests.
+  term: { idle: '☕', streak: '🔥', quests: '▣' },
   // The glyph before each part of the room in the customizer, keyed by Decor slot.
   part: { wall: '🎨', desk: '🪵', computer: '💻', lamp: '💡', mug: '☕', plant: '🌱', pet: '🐾' },
   swatch: { ink: '#4A5068', forest: '#3F7A5A', plum: '#7A4F8C', cocoa: '#8A6244', navy: '#3F6FA8' },
@@ -46,7 +49,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.16.0'
+export const VERSION = '0.17.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with

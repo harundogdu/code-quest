@@ -51,10 +51,16 @@ what the new one saved.
   - **1-Line** is one row with the level, the bar, the streak, the quests count and the state.
 
   `/quest quests`, `badges` and `ranks` open that tab in Full for the session, and the height you chose comes back
-  next time. The terminal has no picture: it follows the same three heights with text.
+  next time.
   The ranks panel stands this week's (or all time's) first three on a podium with their companions, and lists the
   next places beside it. Until friends join, the empty places are dashed open seats, and an install row with a Copy
   button holds the command to pass on. On a narrow band the podium drops its labels and the names run as a list.
+- **On the terminal.** There is no picture, so the band is text rows that never take more than the height Claude Code
+  gives it. Room is a five-row scene in characters (the companion at its desk, your level and bar, streak, state and
+  quests) with a last row naming `/quest full`, `room` and `line`, since a terminal has no height buttons. When the rows
+  do not fit, Room falls back to a status row and a quests row, then to one row. Full keeps the status row, the tabs and
+  the open tab; 1-Line is the status row with the quests count. Under 64 columns, or with `NO_COLOR` set, the emoji and
+  the room go: `*` stands for the streak, `Lv` and the bar stay.
 - **Share card.** The ↗ button in the header (64 columns and wider) opens a picture of your level, streak and best badges in place of the
   tab. Copy card text puts the same few lines on the clipboard, and Close (or ↗ again, or any tab) puts the tab back.
   It carries counts only: no name, path or repository.

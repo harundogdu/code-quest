@@ -1,5 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, On } from 'claude-code'
+import type { Engine } from 'claude-code/testing'
 
 import {
   DECOR,
@@ -7,6 +8,7 @@ import {
   FINDS,
   RING_MS,
   SIGHTINGS,
+  STAGES,
   THEME,
   VERSION,
   chestSvg,
@@ -24,6 +26,8 @@ import {
   xpBarSvg,
 } from '../hooks/art'
 import type { Nook } from '../hooks/art'
+import { TERM, TERM_TEXT_COL, cellsOf, sceneRows, termPlanOf, textOf, widthOf as cellsOfLine } from '../hooks/terminal'
+import { rowsOf } from './lines'
 
 // The contrast of two hex colours, as the web defines it.
 const luminance = (hex: string) => {
@@ -323,7 +327,8 @@ test('every tab draws on every surface, and /quest hide silences everything but 
         const band = await $.ui.mount({ ...BAND, surface })
         // drawn() rejects when the surface refuses the tree.
         expect(await band.drawn()).toMatchObject({ type: 'Box' })
-        expect((await band.find({ type: 'Text', text: /^\s*Lv 1\s*$/ }))?.text).toBe(' Lv 1 ')
+        // The terminal has no pill to pad: its level is a plain part of the status row.
+        expect((await band.find({ type: 'Text', text: /^\s*Lv 1\s*$/ }))?.text).toBe(surface === 'terminal' ? 'Lv 1' : ' Lv 1 ')
         await band.unmount()
       }
     }
@@ -2202,4 +2207,168 @@ test('the level-up ring leaves the companion once, for as long as it takes, and 
   const quiet = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(await sourceOf(quiet)).not.toContain('class="ring"')
   await quiet.unmount()
+})
+
+// ---------------------------------------------------------------- the terminal's rows
+
+const termBand = async ($: Engine, columns: number, maxRows: number) =>
+  $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, bodyColumns: columns, maxRows } })
+
+type Mounted = Awaited<ReturnType<typeof termBand>>
+const shown = async (band: Mounted, columns: number) => rowsOf(await band.drawn(), columns)
+
+test('on the terminal every height of the band is text rows that fit maxRows, and the room falls back to two rows and then one', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 878, day: '2026-12-08', streak: 2, bestStreak: 2, chestDay: '2026-12-08' } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+
+  for (const mode of ['full', 'room', 'line'] as const) {
+    await $.command.run(typed(mode))
+    for (const columns of [48, 64, 90, 120]) {
+      for (const maxRows of [1, 2, 5, 8]) {
+        const band = await termBand($, columns, maxRows)
+        const label = `${mode} at ${columns} columns and ${maxRows} rows`
+        const { rows, isCut } = await shown(band, columns)
+        expect(await band.find({ type: 'Svg' }), label).toBeUndefined()
+        expect(await band.find({ type: 'Text', text: /^Lv \d+$/ }), label).toBeDefined()
+        expect(rows.length, label).toBeLessThanOrEqual(maxRows)
+        // Nothing the band fits itself is cut by the host.
+        expect(isCut, label).toBe(false)
+        // The room needs five rows and the width for its art; else two; else one. Line is always one.
+        const wanted = mode === 'line' ? 1 : mode === 'room' && columns >= TERM.plainBelow && maxRows >= 5 ? 5 : 2
+        expect(rows.length, label).toBe(Math.min(wanted, maxRows))
+        if (rows.length === 5) {
+          expect(rows[4], label).toBe(`${' '.repeat(TERM_TEXT_COL)}${TERM.hint}`)
+        }
+        await band.unmount()
+      }
+    }
+  }
+})
+
+test('the terminal keeps the tabs in Full, narrows their labels to one row, and the hint names the heights in Room', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 878, day: '2026-12-08', streak: 2, bestStreak: 2, chestDay: '2026-12-08' } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('full'))
+
+  const wide = await termBand($, 90, 8)
+  expect(await wide.find({ type: 'Button', key: 'tab-quests' })).toBeDefined()
+  expect((await shown(wide, 90)).rows[1]).toBe(`[ Room ] [ Quests 0/3 ] [ Badges 0/15 ] [ Ranks ]  code-quest v${VERSION}`)
+  await wide.unmount()
+  // Under 50 columns the counts go, so the four Buttons stay on one row.
+  const narrow = await termBand($, 48, 8)
+  expect((await shown(narrow, 48)).rows[1]).toBe('[ Room ] [ Quests ] [ Badges ] [ Ranks ]')
+  await narrow.press({ key: 'tab-quests' })
+  expect(await narrow.find({ type: 'Button', key: 'copy-card' })).toBeDefined()
+  await narrow.unmount()
+})
+
+test('the terminal band keeps what has to be acted on inside maxRows, and drops the agents first', async ($, on) => {
+  const agents: AgentInfo[] = [agentAt('a1', 'running', 'Reading the router', 3), agentAt('a2', 'running', 'Second', 1)]
+  engine(on, [], [], [], () => agents)
+  mock.store(on, { profile: { xp: 878, day: '2026-12-08', streak: 2, bestStreak: 2 } })
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+  on('classic.PermissionRequest', () => ({}))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' } })
+  await $.command.run(typed('room'))
+
+  // Room, a prompt that waits, a chest to open and two agents: whatever the height, the rows fit, the chest Button stays,
+  // and the prompt that waits is the first thing kept.
+  // The agents get what is left after the height the person chose: at 6 rows that is the whole room, so none.
+  const hasAgents: Record<number, boolean> = { 1: false, 2: false, 3: false, 5: true, 6: false, 8: true, 12: true }
+  for (const maxRows of [1, 2, 3, 5, 6, 8, 12]) {
+    const band = await termBand($, 100, maxRows)
+    const { rows } = await shown(band, 100)
+    expect(rows.length, `${maxRows} rows`).toBeLessThanOrEqual(maxRows)
+    expect(await band.find({ type: 'Button', key: 'chest' }), `${maxRows} rows`).toBeDefined()
+    expect(rows.some(row => row.includes('Claude needs your OK to use Bash')), `${maxRows} rows`).toBe(maxRows >= 2)
+    expect(rows.some(row => row.includes('Reading the router')), `${maxRows} rows`).toBe(hasAgents[maxRows])
+    await band.unmount()
+  }
+})
+
+test('under 64 columns or with NO_COLOR the terminal drops the emoji and the room, and keeps the bar and Lv', async ($, on) => {
+  engine(on)
+  mock.env(on, { NO_COLOR: '1' })
+  mock.store(on, { profile: { xp: 878, day: '2026-12-08', streak: 2, bestStreak: 2, chestDay: '2026-12-08' } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('room'))
+
+  for (const columns of [48, 120]) {
+    const band = await termBand($, columns, 8)
+    const { rows } = await shown(band, columns)
+    const text = rows.join('\n')
+    expect(text, `${columns} columns`).not.toMatch(/\p{Extended_Pictographic}/u)
+    expect(text, `${columns} columns`).toContain('Lv 5 ██████░░░░')
+    expect(text, `${columns} columns`).toContain('* 2d')
+    expect(rows, `${columns} columns`).toHaveLength(2)
+    await band.unmount()
+  }
+})
+
+test('the terminal draws the emoji and the room when it has the width and colour', async ($, on) => {
+  engine(on)
+  mock.env(on, { HOME: '/' })
+  mock.store(on, { profile: { xp: 878, day: '2026-12-08', streak: 2, bestStreak: 2, chestDay: '2026-12-08' } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('room'))
+  const band = await termBand($, 90, 8)
+  const { rows } = await shown(band, 90)
+  expect(rows[0]).toContain('🌱 Lv 5')
+  expect(rows[1]).toContain('🔥 2d streak')
+  await band.unmount()
+})
+
+test('the room in characters is four rows of sixteen cells for every stage, state and pet, and the plan follows the rows it has', () => {
+  const states = ['idle', 'working', 'coding', 'testing', 'done', 'waiting'] as const
+  for (const stage of STAGES) {
+    for (const id of states) {
+      for (const pet of ['none', 'fish', 'cat', 'other']) {
+        const rows = sceneRows({
+          status: {
+            stage: stage.name,
+            level: stage.from,
+            into: 10,
+            need: 100,
+            streak: 0,
+            combo: 0,
+            state: { id, label: id, color: THEME.color.muted },
+            ctx: null,
+            quests: { claimed: 0, total: 3, isReady: false },
+            isPlain: false,
+          },
+          pet,
+          sky: '',
+        })
+        expect(rows.map(row => cellsOfLine(row.art)), `${stage.name} ${id} ${pet}`).toEqual([16, 16, 16, 16])
+        expect(cellsOf(THEME.stage[stage.name]), stage.name).toBe(2)
+        expect(textOf(rows[0]?.text ?? [])).toMatch(/^Lv \d+ [█░]{10} 10\/100 XP$/)
+      }
+    }
+  }
+
+  const none = { hasWait: false, hasVisit: false, hasNote: false, crew: 0 }
+  const planAt = (mode: 'full' | 'room' | 'line', maxRows: number, extras = none, isPlain = false) => termPlanOf(mode, maxRows, isPlain, extras)
+  expect([1, 2, 4, 5, 9].map(rows => planAt('room', rows).form)).toEqual(['mini', 'compact', 'compact', 'scene', 'scene'])
+  expect([1, 2, 9].map(rows => planAt('line', rows).form)).toEqual(['mini', 'mini', 'mini'])
+  expect([1, 2, 9].map(rows => planAt('full', rows).form)).toEqual(['mini', 'compact', 'compact'])
+  expect(planAt('room', 9, none, true).form).toBe('compact')
+  expect(planAt('room', 9, { ...none, hasVisit: true }).form).toBe('compact')
+  // A prompt that waits, then the way home, then a note, each before the form grows, then the agents with what is left.
+  const busy = { hasWait: true, hasVisit: true, hasNote: true, crew: 4 }
+  expect(planAt('room', 2, busy)).toMatchObject({ form: 'mini', hasWait: true, hasVisit: false, hasNote: false, crew: 0 })
+  expect(planAt('room', 4, busy)).toMatchObject({ form: 'mini', hasWait: true, hasVisit: true, hasNote: true, crew: 0 })
+  expect(planAt('room', 5, busy)).toMatchObject({ form: 'compact', crew: 0 })
+  expect(planAt('room', 7, busy)).toMatchObject({ form: 'compact', crew: 2 })
+  expect(planAt('room', 20, { ...busy, hasVisit: false })).toMatchObject({ form: 'scene', crew: 4 })
+  expect(planAt('room', 0).form).toBe('mini')
 })
