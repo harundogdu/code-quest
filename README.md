@@ -41,7 +41,7 @@ what the new one saved.
 ## What you get
 
 - **The band.** Above the prompt, one header row: your level, an XP bar with its figure, what the agent is doing
-  (Idle, Coding, Done, or Waiting while a prompt waits on you), your streak and combo, and the one thing waiting to
+  (Idle, Working, Coding, Testing, Done, or Waiting while a prompt waits on you), your streak and combo, and the one thing waiting to
   be taken: Open chest, or Claim when a quest is finished. In the desktop app and VS Code it comes in three heights,
   chosen with the buttons at the right end of the header or with a command, and it opens the way you left it:
   - **Full** is the header, the tabs (Room, Quests, Badges, Ranks) and the open tab, which is the Room unless you
@@ -60,6 +60,14 @@ what the new one saved.
 - **Waiting on you.** When Claude asks you a question, waits for you to approve its plan or needs your OK to use a
   tool, a red ! heads the band and pulses over your companion. It goes as soon as you answer.
 - **The room.**
+  - It reacts to what the agent is doing, with still signals and slow movement. While it edits, the screen lights up
+    with code lines and a cyan light, two snippets float above the desk and the companion steps aside so the keyboard
+    shows (the title reads `Sprout is typing`). While a test command runs, the screen shows test rows, two lights
+    glow green and amber, and the companion leans in (`Sprout is testing`). When a turn ends in an answer, the
+    companion cheers for six seconds with one jump and a burst of confetti that then rests where it fell. When your
+    level goes up, one ring of light leaves the companion.
+  - `/quest calm` pauses every loop in the room and keeps the companion still, for when movement distracts. It is
+    kept for next time; `/quest calm on` and `/quest calm off` set it.
   - The window follows your local time: dawn, midday sun, dusk, then a night sky with stars.
   - A clock on the right-hand wall tells the real time.
   - Lanterns light up for the badges you earn, flowers bloom for finished quests, and a chest waits on the desk.
@@ -80,11 +88,13 @@ what the new one saved.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - The Room tab in the Full band holds the room panel: press a part (wall, desk, computer, light, drink, plant or
-    pet), then one of its choices. A locked choice shows the level it opens at.
+  - The Room tab in the Full band shows the room and one row under it: Customize, Copy room code and Visit a friend.
+    Customize opens the parts (wall, desk, computer, light, drink, plant and pet) and, under them, the choices for
+    the open part; the worn one has a check. A locked choice shows the level it opens at. The button reads Done
+    while it is open, and the row folds again at the start of the next session.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
-- **Visiting friends.** "Copy room code" in the room panel, or `/quest room code`, gives you a short code like
-  `cq1320300020iep`. A friend presses "Visit a friend" in their room panel and pastes it, or runs
+- **Visiting friends.** "Copy room code" in the Room tab, or `/quest room code`, gives you a short code like
+  `cq1320300020iep`. A friend presses "Visit a friend" in their Room tab and pastes it, or runs
   `/quest visit <code>`, and sees your room in their band until they press Back home or send their next prompt.
   Nothing of theirs is changed or saved.
 - **Daily quests.** Three a day, the same three for everyone. Once any are done, one button in the quests panel
@@ -139,6 +149,7 @@ what the new one saved.
 | `/quest quests` / `badges` / `ranks` | Open that tab in the band (Full, for this session) |
 | `/quest full` / `room` / `line` | Set the band's height: Full, Room (header and room strip) or 1-Line |
 | `/quest ctx` / `ctx on` / `ctx off` | Toggle the context pill in the header (off by default) |
+| `/quest calm` / `calm on` / `calm off` | Pause every loop in the room and keep the companion still (off by default) |
 | `/quest claim` | Claim the XP of finished quests |
 | `/quest chest` | Open today's chest |
 | `/quest card` | Print today's card and copy it to the clipboard |

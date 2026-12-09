@@ -59,6 +59,9 @@ export type Collapse = 'full' | 'room' | 'line'
 /** @deprecated Only read to carry an older choice over: `summary` reads as `line`, `picture` as `full`. */
 export type Look = 'picture' | 'summary'
 
+/** What the agent is at, from its tool calls: an edit tool is coding, a test command is testing; a turn's end clears it. */
+export type AgentWork = 'idle' | 'coding' | 'testing'
+
 export type Period = 'week' | 'all'
 
 export type BoardRow = { rank: number; name: string; level: number; xp: number; streak: number; badges: number }
@@ -83,6 +86,15 @@ declare module 'claude-code' {
       tab: Tab
       collapse: Collapse
       isCtxShown: boolean
+      /** `/quest calm`: the room's loops are paused and the companion keeps still. */
+      isCalm: boolean
+      /** The Room tab's part and choice rows are open, for this session only. */
+      isCustomizing: boolean
+      agentWork: AgentWork
+      /** When the last answered turn ended, in `$.clock.now()`'s milliseconds; 0 before one has. */
+      doneAt: number
+      /** When the level last went up, for the ring of light in the room; 0 before one has. */
+      levelUpAt: number
       chestWin: number
       chestFind: string
       isChestFresh: boolean

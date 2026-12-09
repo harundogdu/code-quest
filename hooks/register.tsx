@@ -9,6 +9,7 @@ import {
   MAX_HELPERS,
   MOTION_OFF,
   RARITY_COLOR,
+  RING_MS,
   SIGHTINGS,
   THEME,
   VERSION,
@@ -35,7 +36,7 @@ import {
   xpTextBar,
 } from './art'
 import type { Nook, Rarity, SkyEvent, Slot, Stage, Visit } from './art'
-import type { Board, BoardRow, Collapse, Counts, Crew, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
+import type { AgentWork, Board, BoardRow, Collapse, Counts, Crew, Decor, Game, Gain, Live, Mood, Period, Profile, Seat, Tab, TurnTally } from '../types'
 
 // ---------------------------------------------------------------- rules
 
@@ -195,6 +196,12 @@ const isHidden = atom({ plugin: 'code-quest', key: 'isHidden' } as const, false)
 const tab = atom({ plugin: 'code-quest', key: 'tab' } as const, 'none' as Tab)
 const collapse = atom({ plugin: 'code-quest', key: 'collapse' } as const, 'full' as Collapse)
 const isCtxShown = atom({ plugin: 'code-quest', key: 'isCtxShown' } as const, false)
+const isCalm = atom({ plugin: 'code-quest', key: 'isCalm' } as const, false)
+// Open for this session only: a band that was left open does not grow by two rows next time.
+const isCustomizing = atom({ plugin: 'code-quest', key: 'isCustomizing' } as const, false)
+const agentWork = atom({ plugin: 'code-quest', key: 'agentWork' } as const, 'idle' as AgentWork)
+const doneAt = atom({ plugin: 'code-quest', key: 'doneAt' } as const, 0)
+const levelUpAt = atom({ plugin: 'code-quest', key: 'levelUpAt' } as const, 0)
 const chestWin = atom({ plugin: 'code-quest', key: 'chestWin' } as const, 0)
 const chestFind = atom({ plugin: 'code-quest', key: 'chestFind' } as const, '')
 const isChestFresh = atom({ plugin: 'code-quest', key: 'isChestFresh' } as const, false)
@@ -851,16 +858,29 @@ const flush = ($: EngineInterface) =>
     }
   })
 
-// `Done` lasts a few seconds. Nothing else redraws the band when they pass, so one timer, re-armed by each
-// cheer, brings it back to `Idle`.
+// `Done` lasts a few seconds after an answered turn. Nothing else redraws the band when they pass, so one
+// timer, re-armed by each answer, brings it back to `Idle`.
 const DONE_MS = 6000
 let doneTimer: { cancel: () => void } | undefined
 
-const restAfterCheer = ($: EngineInterface) => {
+const markDone = async ($: EngineInterface, now: number) => {
+  await update($, doneAt, () => now)
   doneTimer?.cancel()
   doneTimer = $.clock.after(DONE_MS + 200, () => {
     update($, tick, n => n + 1).catch(() => undefined)
   })
+}
+
+// What the agent is at, kept only when it changes: an edit tool is coding, a test command is testing, and any other
+// call leaves it as it was. The turn's end clears it.
+const showWork = async ($: EngineInterface, work: AgentWork | null) => {
+  try {
+    if (work !== null && (await read($, agentWork)) !== work) {
+      await update($, agentWork, () => work)
+    }
+  } catch (error) {
+    reportOnce($, error)
+  }
 }
 
 const settle = async ($: EngineInterface, step: (g: Game) => Settled) => {
@@ -879,7 +899,11 @@ const placeRecap = async ($: EngineInterface, key: string, recap: { xp: number; 
   if (await read($, isHidden)) {
     return
   }
+  const now = await $.clock.now()
   const id = `recap-${key.replace(/[^A-Za-z0-9_-]/g, '').slice(-40)}`
+  if (recap.levelUp > 0) {
+    await update($, levelUpAt, () => now)
+  }
   await $.state.set({ ...recaps, id }, recap)
   await $.ui.place({ id })
 }
@@ -912,7 +936,6 @@ const rewardProfile = ($: EngineInterface, decide: (p: Profile, now: number) => 
     const before = levelOf(saved.xp - box.won.xp + pending).level
     const after = levelOf(saved.xp + pending).level
     await update($, game, g => ({ ...g, profile: saved, live: { ...g.live, mood: 'cheer' as Mood, moodAt: now, activeAt: now } }))
-    restAfterCheer($)
     await announceRest($, box.spent, saved.streak)
 
     return { ...box.won, levelUp: after > before ? after : 0 }
@@ -1130,6 +1153,11 @@ const finishTurn = async ($: EngineInterface, e: TurnCompleteInput) => {
   const tally = (await read($, game)).live.turn
   const endedAt = await $.clock.now()
   await update($, game, g => ({ ...g, live: { ...g.live, turn: EMPTY_TURN, activeAt: endedAt } }))
+  // The turn is over whatever way it ended: nothing is being typed or tested now. Only an answer is "done".
+  await update($, agentWork, () => 'idle' as AgentWork)
+  if (e.reason === 'answer' && !e.isAborted) {
+    await markDone($, endedAt)
+  }
   await flush($)
   if (tally.levelUp > 0 || tally.badges.length > 0) {
     await placeRecap($, e.turnId, { xp: tally.xp, levelUp: tally.levelUp, badges: tally.badges, chest: 0 })
@@ -1338,6 +1366,19 @@ const setCtx = async ($: EngineInterface, isShown: boolean) => {
   await $.store.set(CTX_KEY, isShown)
 }
 
+// Calm pauses every loop in the room, for the person who finds the movement distracting. Off until asked.
+const CALM_KEY = 'calm'
+
+const loadCalm = async ($: EngineInterface) => {
+  const stored = (await $.store.get(CALM_KEY)) === true
+  await update($, isCalm, () => stored)
+}
+
+const setCalm = async ($: EngineInterface, isOn: boolean) => {
+  await update($, isCalm, () => isOn)
+  await $.store.set(CALM_KEY, isOn)
+}
+
 // ---------------------------------------------------------------- the room
 
 const DECOR_KEY = 'decor'
@@ -1480,7 +1521,10 @@ const leaveVisit = async ($: EngineInterface) => {
 let sceneCache = { key: '', source: '', madeAt: 0 }
 const sceneOf = (input: Nook) => {
   const { now, ...rest } = input
-  const key = JSON.stringify(rest)
+  // The key holds only what the picture shows. While Claude works, `activeAt` moves with every tool call and the
+  // timeline ignores it; `moodAt` matters only while there is a mood. Left in, each call would swap the source
+  // and the host would restart the room's animations.
+  const key = JSON.stringify({ ...rest, activeAt: input.isWorking ? 0 : input.activeAt, moodAt: input.mood === 'idle' ? 0 : input.moodAt })
   if (key !== sceneCache.key || now - sceneCache.madeAt >= SCENE_MAX_AGE_MS) {
     sceneCache = { key, source: nookSvg(input), madeAt: now }
   }
@@ -1586,29 +1630,40 @@ const ROOMY_COLUMNS = 64
 const WIDE_COLUMNS = 100
 // A button in the action slot takes room the ctx pill then no longer has.
 const WIDE_WITH_ACTION_COLUMNS = 110
+// The title keeps this many cells when the row has them, so the bar does not move when the sentence changes.
+const TITLE_CELLS = 22
 const BAR_WIDTH = 112
 const BAR_WIDTH_SMALL = 64
 const BAR_HEIGHT = 8
 
 type Ui = Pick<Elements[RenderSurface], 'Box' | 'Button' | 'Text'>
 
-type AgentState = { id: 'idle' | 'coding' | 'done' | 'waiting'; label: string; color: string }
+type AgentState = { id: 'idle' | 'working' | 'coding' | 'testing' | 'done' | 'waiting'; label: string; color: string }
 
-// What the agent is doing, from what the band already knows. A prompt that waits wins, then work in
-// progress; `Done` is the few seconds after a cheer, so it never claims the work is over while it runs.
-const agentStateOf = (isWorking: boolean, mood: Mood, moodAt: number, now: number, waitedOn: string): AgentState => {
+// What the agent is doing, from what the band already knows. A prompt that waits wins, then work in progress:
+// Coding after an edit tool, Testing on a test command, and plain Working for a turn that only reads or answers.
+// `Done` is the few seconds after a turn ended in an answer, so it never claims the work is over while it runs.
+const agentStateOf = (isWorking: boolean, work: AgentWork, doneAtMs: number, now: number, waitedOn: string): AgentState => {
   if (waitedOn !== '') {
     return { id: 'waiting', label: 'Waiting', color: THEME.color.danger }
   }
   if (isWorking) {
-    return { id: 'coding', label: 'Coding', color: THEME.color.accent }
+    return work === 'coding'
+      ? { id: 'coding', label: 'Coding', color: THEME.color.accent }
+      : work === 'testing'
+        ? { id: 'testing', label: 'Testing', color: THEME.color.sky }
+        : { id: 'working', label: 'Working', color: THEME.color.accent }
   }
-  if (mood === 'cheer' && now - moodAt < DONE_MS) {
+  if (doneAtMs > 0 && now - doneAtMs < DONE_MS) {
     return { id: 'done', label: 'Done', color: THEME.color.success }
   }
 
   return { id: 'idle', label: 'Idle', color: THEME.color.muted }
 }
+
+// The title slot says what the companion is at while nothing else (a sight, a visitor) has the slot.
+const sentenceOf = (state: AgentState, stage: Stage, rank: string) =>
+  state.id === 'coding' ? `${stage.name} is typing` : state.id === 'testing' ? `${stage.name} is testing` : state.id === 'done' ? `${stage.name} is done` : rank
 
 // What the person can press. Each is already guarded, so a builder never handles an error.
 type Acts = {
@@ -1752,7 +1807,7 @@ const headerRow = (ui: Ui, b: BandInput) => {
       {!isNarrow && <ui.Text>{THEME.stage[b.stage.name]}</ui.Text>}
       {levelPill(ui, b.v)}
       {!isNarrow && (
-        <ui.Box flexShrink={1}>
+        <ui.Box width={TITLE_CELLS} flexShrink={1}>
           <ui.Text color={b.isSky ? THEME.color.sky : undefined} dimColor={!b.isSky} wrap="truncate-end">
             {b.label}
           </ui.Text>
@@ -1824,7 +1879,7 @@ export const register: Register = on => {
       await $.command.register({
         name: 'quest',
         description: 'Code Quest: level, quests, badges, daily chest and the leaderboard',
-        argumentHint: '[quests | claim | chest | card | badges | ranks | full | room [code] | line | ctx [on|off] | visit <code> | join <nickname> | leave | hide | show]',
+        argumentHint: '[quests | claim | chest | card | badges | ranks | full | room [code] | line | ctx [on|off] | calm [on|off] | visit <code> | join <nickname> | leave | hide | show]',
         immediate: true,
       })
       await refreshProfile($)
@@ -1832,6 +1887,7 @@ export const register: Register = on => {
       await loadDecor($)
       await loadCollapse($)
       await loadCtx($)
+      await loadCalm($)
       await loadFinds($)
       await loadSightings($)
       // A reload keeps the session's state: a prompt answered meanwhile must not leave the mark up.
@@ -1868,6 +1924,9 @@ export const register: Register = on => {
         await lowerWait($)
         await leaveVisit($)
         await update($, game, g => ({ ...g, live: { ...g.live, turn: EMPTY_TURN, mood: 'idle' as Mood, activeAt: now } }))
+        // A new turn starts from nothing done and nothing typed, so a turn cut short never repeats the last one's Done.
+        await update($, agentWork, () => 'idle' as AgentWork)
+        await update($, doneAt, () => 0)
         await refreshProfile($)
         await loadDecor($)
         await loadFinds($)
@@ -1893,22 +1952,27 @@ export const register: Register = on => {
     if (ASKS_PERSON.has(tool)) {
       await raiseWait($, tool)
     }
+    let milestone: Milestone | undefined
+    try {
+      // A background run answers at launch, before anything has passed.
+      const command = e.tool === 'Bash' && e.run_in_background !== true ? unquoted(e.command) : ''
+      milestone = command === '' ? undefined : MILESTONES.find(m => m.pattern.test(command))
+      // Said before the call runs, so the room shows the tests while they run and not after they are done.
+      await showWork($, EDIT_TOOLS.has(tool) ? 'coding' : milestone?.kind === 'tests' ? 'testing' : null)
+    } catch (error) {
+      reportOnce($, error)
+    }
     const ran = await next(e)
     // Answered, refused or cancelled: the call is over either way.
     await lowerWait($, tool)
     try {
-      // A background run answers at launch, before anything has passed.
-      const command = e.tool === 'Bash' && e.run_in_background !== true ? unquoted(e.command) : ''
       const outcome: Outcome = {
         tool,
         isOk: ran.deny === undefined && ran.isError !== true,
-        milestone: command === '' ? undefined : MILESTONES.find(m => m.pattern.test(command)),
+        milestone,
         now: await $.clock.now(),
       }
       await settle($, g => settleTool(g, outcome))
-      if ((await read($, game)).live.mood === 'cheer') {
-        restAfterCheer($)
-      }
       // A subagent's steps refresh the strip now and then; the main loop's Agent call at once,
       // as a background agent has just started and a foreground one has just finished.
       if (e.agentId !== undefined) {
@@ -2011,6 +2075,20 @@ export const register: Register = on => {
             : 'The context pill is off.',
         )
       }
+      case 'calm': {
+        const wanted = rest[0]?.toLowerCase()
+        if (wanted !== undefined && wanted !== 'on' && wanted !== 'off') {
+          return say('Use `/quest calm`, `/quest calm on` or `/quest calm off`.')
+        }
+        const isOn = wanted === undefined ? !(await read($, isCalm)) : wanted === 'on'
+        await setCalm($, isOn)
+
+        return say(
+          isOn
+            ? 'Calm is on: the room holds still, with no moving loops, and the companion keeps a neutral pose.'
+            : 'Calm is off: the room moves again.',
+        )
+      }
       case 'room': {
         if (rest[0]?.toLowerCase() === 'code') {
           const { code } = await copyRoomCode($)
@@ -2074,6 +2152,12 @@ export const register: Register = on => {
     await read($, tick)
     const waitedOn = await read($, waitingOn)
     const live = (await read($, game)).live
+    const calm = await read($, isCalm)
+    const work = await read($, agentWork)
+    const endedAt = await read($, doneAt)
+    // The state comes from the turn's own prop first: a stale `work` after a crash never shows once Claude is idle.
+    const state = agentStateOf(e.props.isWorking, work, endedAt, now, waitedOn)
+    const lastLevelUp = await read($, levelUpAt)
     // The Quests tab body has its own Claim button, and a chest that is ready again leaves the chest panel.
     const tabNow = await read($, tab)
     const shownTab = tabNow === 'chest' && v.isChestReady ? 'none' : tabNow
@@ -2097,13 +2181,15 @@ export const register: Register = on => {
       finds: guest.finds,
       helpers: 0,
       visitor: guestOnSill?.id ?? null,
+      isCalm: calm,
       isWide: true,
     }) : sceneOf({
       level: v.level,
       now,
       isWorking: e.props.isWorking,
-      mood: live.mood,
-      moodAt: live.moodAt,
+      // Done is the cheer of an answered turn, timed from the answer, whatever mood the last call left.
+      mood: state.id === 'done' ? 'cheer' : live.mood,
+      moodAt: state.id === 'done' ? endedAt : live.moodAt,
       activeAt: live.activeAt,
       tier: streakTier(v.streak),
       keepsakes: keepsakesOf(v.badges),
@@ -2115,6 +2201,10 @@ export const register: Register = on => {
       helpers: Math.min(MAX_HELPERS, team.rows.length),
       visitor: guestOnSill?.id ?? null,
       isWaiting: waitedOn !== '',
+      agent: state.id === 'coding' || state.id === 'testing' || state.id === 'done' ? state.id : 'idle',
+      isCalm: calm,
+      // Only while the ring is drawn: afterwards it is gone from the source, and so from the scene's key.
+      levelUpAt: lastLevelUp > 0 && now - lastLevelUp < RING_MS ? lastLevelUp : undefined,
       isWide: true,
     })
 
@@ -2287,23 +2377,38 @@ export const register: Register = on => {
           </Box>
         )
     } else if (open === 'room') {
-      // One part of the room at a time, as buttons: the parts on top, that part's choices under them. A locked
-      // choice stays dim and, pressed, says the level it opens at. The friend's code field opens on request.
+      // The room, then one row: Customize, the room code and a visit. Customize opens one part of the room at a time,
+      // as buttons: the parts on top, that part's choices under them. A locked choice stays dim and, pressed, says the
+      // level it opens at. The friend's code field opens on request, whether or not Customize is open.
       const held = await read($, decorSlot)
       const entry = DECOR.find(item => item.slot === held) ?? DECOR[0]
       const isAsking = await read($, isVisitOpen)
+      const isOpen = await read($, isCustomizing)
       panel = (
         <Box flexDirection="column" rowGap="sm">
           <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-            {DECOR.map(item => (
-              <Button
-                key={`decor-part-${item.slot}`}
-                label={item.label}
-                dimColor={item.slot !== entry?.slot}
-                onPress={guarded($, () => update($, decorSlot, () => item.slot))}
-              />
-            ))}
+            <Button key="customize" label={isOpen ? 'Done' : 'Customize'} dimColor onPress={guarded($, () => update($, isCustomizing, was => !was))} />
+            <Box flexGrow={1} />
+            <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
+            <Button
+              key="visit-open"
+              label={isAsking ? 'Cancel visit' : 'Visit a friend'}
+              dimColor
+              onPress={guarded($, () => update($, isVisitOpen, was => !was))}
+            />
           </Box>
+          {isOpen && (
+            <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
+              {DECOR.map(item => (
+                <Button
+                  key={`decor-part-${item.slot}`}
+                  label={`${THEME.part[item.slot]} ${item.label}`}
+                  dimColor={item.slot !== entry?.slot}
+                  onPress={guarded($, () => update($, decorSlot, () => item.slot))}
+                />
+              ))}
+            </Box>
+          )}
           {isAsking ? (
             <Input
               key="visit-code"
@@ -2319,6 +2424,7 @@ export const register: Register = on => {
               }
             />
           ) : (
+            isOpen &&
             entry !== undefined && (
               <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
                 {entry.options.map(option => {
@@ -2337,15 +2443,6 @@ export const register: Register = on => {
               </Box>
             )
           )}
-          <Box flexDirection="row" alignItems="center" gap={1}>
-            <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
-            <Button
-              key="visit-open"
-              label={isAsking ? 'Cancel visit' : 'Visit a friend'}
-              dimColor
-              onPress={guarded($, () => update($, isVisitOpen, was => !was))}
-            />
-          </Box>
         </Box>
       )
     } else if (open === 'chest' && !v.isChestReady) {
@@ -2419,14 +2516,14 @@ export const register: Register = on => {
       ctx: (await read($, isCtxShown)) ? await ctxPercent($) : null,
       hasArt,
       isSky,
-      label: isSky ? skyLine : `${v.title} · ${stage.name}`,
+      label: isSky ? skyLine : sentenceOf(state, stage, `${v.title} · ${stage.name}`),
       mode,
       open,
       owned,
       ready,
       slot: actionSlot(ui, { acts, mode, open, ready, v }, guest !== null),
       stage,
-      state: agentStateOf(e.props.isWorking, live.mood, live.moodAt, now, waitedOn),
+      state,
       v,
     }
 

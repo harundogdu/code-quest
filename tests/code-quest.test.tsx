@@ -2,8 +2,10 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { AgentInfo, On } from 'claude-code'
 
 import {
+  DECOR,
   DEFAULT_DECOR,
   FINDS,
+  RING_MS,
   SIGHTINGS,
   THEME,
   VERSION,
@@ -20,6 +22,7 @@ import {
   visitorOf,
   xpBarSvg,
 } from '../hooks/art'
+import type { Nook } from '../hooks/art'
 
 const BAND = {
   plugin: 'code-quest',
@@ -448,6 +451,7 @@ test('the room tells the real time, types while Claude works, and keeps the chos
 
   // The Room tab is the one Full opens on.
   const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await room.press({ key: 'customize' })
   await room.press({ key: 'decor-part-mug' })
   await room.press({ key: 'decor-mug-tea' })
   // The retro CRT opens at Lv 7: pressing it names the level and leaves the laptop on the desk.
@@ -476,6 +480,7 @@ test('a slot with nothing else unlocked says at which level it opens', async ($,
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const room = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect(JSON.stringify(await room.drawn())).not.toContain('Plum · Lv')
+  await room.press({ key: 'customize' })
   await room.press({ key: 'decor-part-computer' })
   expect((await room.find({ type: 'Button', key: 'decor-computer-monitor' }))?.props.label).toBe('Monitor · Lv 4')
   await room.press({ key: 'decor-part-pet' })
@@ -485,7 +490,7 @@ test('a slot with nothing else unlocked says at which level it opens', async ($,
 })
 
 // The room as the art draws it, at a given moment: the busiest room unless told otherwise.
-const roomAt = (when: Date, level = 31) =>
+const roomAt = (when: Date, level = 31, extra: Partial<Nook> = {}) =>
   nookSvg({
     level,
     now: when.getTime(),
@@ -502,6 +507,7 @@ const roomAt = (when: Date, level = 31) =>
     finds: FINDS.map(find => find.id),
     helpers: 0,
     visitor: null,
+    ...extra,
   })
 
 test('snow falls from December to Twelfth Night and not in summer', () => {
@@ -918,6 +924,7 @@ test('visiting a friend shows their room for this session only, and the next pro
   const mine = /Your room code: (cq1[0-9a-z]{12})/.exec((await $.command.run(typed('room code'))).text ?? '')?.[1]
   expect(mine).toBeDefined()
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await band.press({ key: 'customize' })
   expect(await band.find({ type: 'Button', key: 'decor-part-wall' })).toBeDefined()
 
   const friend = roomCodeOf({ level: 25, decor: { ...DEFAULT_DECOR, computer: 'holo', pet: 'cat' }, keepsakes: ['moon'], finds: ['egg'] })
@@ -1025,8 +1032,8 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const full = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const strip = await roomOf(full)
-  expect(strip?.props.height).toBe(112)
-  expect(String(strip?.props.source)).toContain('viewBox="-400 0 1200 96" width="1400" height="112" preserveAspectRatio="xMidYMid slice"')
+  expect(strip?.props.height).toBe(144)
+  expect(String(strip?.props.source)).toContain('viewBox="-400 0 1200 96" width="1800" height="144" preserveAspectRatio="xMidYMid slice"')
   // The face on now is drawn at rest too, so a held frame never shows a faceless companion.
   expect(String(strip?.props.source)).toMatch(/\.f-idle\{opacity:1;/)
   // An open tab takes the strip's place, and pressing the open tab again keeps it open.
@@ -1040,7 +1047,7 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
 
   // Room is the header and the strip: no tabs, no pickers.
   await full.press({ key: 'collapse-room' })
-  expect(String((await roomOf(full))?.props.source)).toContain('viewBox="-400 0 1200 96" width="1400" height="112"')
+  expect(String((await roomOf(full))?.props.source)).toContain('viewBox="-400 0 1200 96" width="1800" height="144"')
   expect(await full.find({ type: 'Button', key: 'tab-room' })).toBeUndefined()
   expect(await full.find({ type: 'Button', key: 'decor-part-wall' })).toBeUndefined()
   expect(await full.find({ type: 'Text', text: /^\s*Lv 3\s*$/ })).toBeDefined()
@@ -1186,7 +1193,7 @@ test('a question and a plan show the mark while they wait, on every surface', as
 
 const Idle = /^\s*● Idle\s*$/
 
-test('the state pill reads Idle, Coding, Done for six seconds, and Waiting while a prompt waits', async ($, on) => {
+test('the state pill reads Idle, Working, Done for six seconds after an answer, and Waiting while a prompt waits', async ($, on) => {
   engine(on)
   mock.store(on)
   const clock = mock.clock(on, { now: NOW })
@@ -1198,13 +1205,19 @@ test('the state pill reads Idle, Coding, Done for six seconds, and Waiting while
   const idle = await mount(false)
   expect(await idle.find({ type: 'Text', text: Idle })).toBeDefined()
   await idle.unmount()
+  // A turn that has not edited or tested yet is plain Working.
   const busy = await mount(true)
-  expect(await busy.find({ type: 'Text', text: /^\s*● Coding\s*$/ })).toBeDefined()
+  expect(await busy.find({ type: 'Text', text: /^\s*● Working\s*$/ })).toBeDefined()
   await busy.unmount()
 
-  // A commit cheers the companion: Done, until six seconds have passed. Nothing else redraws the band then.
+  // A commit cheers the companion but ends no turn: it is not Done. The answer that ends the turn is, until six
+  // seconds have passed. Nothing else redraws the band then.
   await $.turn.start({ text: 'go', turnId: 't1' })
   await $.tool.call({ tool: 'Bash', command: 'git commit -m "fix"' })
+  const mid = await mount(false)
+  expect(await mid.find({ type: 'Text', text: /Done/ })).toBeUndefined()
+  await mid.unmount()
+  await $.turn.complete(answered('t1'))
   const band = await mount(false)
   expect(await band.find({ type: 'Text', text: /^\s*● Done\s*$/ })).toBeDefined()
   await clock.advance(5000)
@@ -1397,6 +1410,7 @@ test('no height and no tab grows past the band budget, and every picture stays u
   const seen: string[] = []
   for (const [mode, tab] of [
     ['full', ''],
+    ['full', 'customize'],
     ['full', 'quests'],
     ['full', 'badges'],
     ['full', 'ranks'],
@@ -1405,11 +1419,15 @@ test('no height and no tab grows past the band budget, and every picture stays u
     ['line', ''],
   ] as const) {
     await $.command.run(typed(mode))
-    if (tab !== '') {
+    if (tab !== '' && tab !== 'customize') {
       await $.command.run(typed(tab))
     }
     for (const columns of [48, 90, 120]) {
       const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+      // The open customizer is the tallest the Room tab gets: the part row and the choices row under the room.
+      if (tab === 'customize' && (await band.find({ type: 'Button', key: 'customize' }))?.props.label === 'Customize') {
+        await band.press({ key: 'customize' })
+      }
       const used = heightOf(await band.drawn())
       seen.push(`${mode}/${tab}/${columns}: ${used}`)
       expect(used, `${mode} ${tab} at ${columns} columns`).toBeLessThan(THEME.band.budget)
@@ -1419,7 +1437,7 @@ test('no height and no tab grows past the band budget, and every picture stays u
       await band.unmount()
     }
   }
-  expect(seen).toHaveLength(21)
+  expect(seen).toHaveLength(24)
 
   // Pressed, not typed: a note left by an earlier press must not give 1-Line a second row.
   await $.command.run(typed('full'))
@@ -1428,4 +1446,291 @@ test('no height and no tab grows past the band budget, and every picture stays u
   await pressed.press({ key: 'collapse-line' })
   expect(heightOf(await pressed.drawn())).toBe(THEME.band.row)
   await pressed.unmount()
+})
+
+// ---------------------------------------------------------------- Phase 2: the room reacts
+
+const sourceOf = async (band: Drawn) => String((await roomOf(band))?.props.source)
+
+// Lv 6, a Sprout: 1000 XP is exactly the start of level 6.
+const SPROUT = { profile: { xp: 1000, day: '2026-12-08', streak: 1, bestStreak: 1 } }
+
+test('the room and the pill follow the agent: coding on an edit, testing on a test command, Done for six seconds after an answer', async ($, on) => {
+  engine(on)
+  mock.store(on, SPROUT)
+  const clock = mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const mount = (isWorking: boolean) => $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, isWorking } })
+  const pill = (band: Awaited<ReturnType<typeof mount>>, word: string) => band.find({ type: 'Text', text: new RegExp(`^\\s*● ${word}\\s*$`) })
+  const title = (band: Awaited<ReturnType<typeof mount>>, text: string) => band.find({ type: 'Text', text })
+
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  const band = await mount(true)
+  // Reading is honestly Working: the room types, but shows neither code nor test rows.
+  await $.tool.call({ tool: 'Read', file_path: '/a.js' })
+  expect(await pill(band, 'Working')).toBeDefined()
+  expect(await sourceOf(band)).not.toContain('fn() =>')
+
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'a', new_string: 'b' })
+  expect(await pill(band, 'Coding')).toBeDefined()
+  expect(await title(band, 'Sprout is typing')).toBeDefined()
+  const coding = await sourceOf(band)
+  expect(coding).toContain('fn() =>')
+  expect(coding).toContain('fill="#0E2C38"')
+
+  // A mention is not a test run; a real one is, and a read after it leaves the state as it was.
+  await $.tool.call({ tool: 'Bash', command: 'echo "yarn test"' })
+  expect(await pill(band, 'Coding')).toBeDefined()
+  await $.tool.call({ tool: 'Bash', command: 'yarn test' })
+  expect(await pill(band, 'Testing')).toBeDefined()
+  expect((await pill(band, 'Testing'))?.props.color).toBe(THEME.color.sky)
+  expect(await title(band, 'Sprout is testing')).toBeDefined()
+  const testing = await sourceOf(band)
+  expect(testing).toContain('ok 12/14')
+  expect(testing).toContain('rotate(5 ')
+  expect(testing).not.toContain('fn() =>')
+  await $.tool.call({ tool: 'Read', file_path: '/b.js' })
+  expect(await pill(band, 'Testing')).toBeDefined()
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'b', new_string: 'c' })
+  expect(await pill(band, 'Coding')).toBeDefined()
+
+  // The turn's end clears it. Only an answer that was not cut short is Done, and it lasts six seconds.
+  await $.turn.complete(answered('t1'))
+  await band.unmount()
+  const after = await mount(false)
+  expect(await pill(after, 'Done')).toBeDefined()
+  expect(await title(after, 'Sprout is done')).toBeDefined()
+  const done = await sourceOf(after)
+  expect(done).toContain('class="confetti"')
+  expect(done).not.toContain('fn() =>')
+  expect(done).toContain('.f-cheer{opacity:1;')
+  await clock.advance(7000)
+  expect(await after.find({ type: 'Text', text: Idle })).toBeDefined()
+  expect(await title(after, 'Intern · Sprout')).toBeUndefined()
+  expect(await sourceOf(after)).not.toContain('class="confetti"')
+  await after.unmount()
+
+  // An interrupted turn is cleared too, and is not Done.
+  await $.turn.start({ text: 'again', turnId: 't2' })
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'c', new_string: 'd' })
+  await $.turn.complete({ ...answered('t2'), isAborted: true })
+  const cut = await mount(false)
+  expect(await cut.find({ type: 'Text', text: Idle })).toBeDefined()
+  expect(await cut.find({ type: 'Text', text: /Done/ })).toBeUndefined()
+  expect(await sourceOf(cut)).not.toContain('fn() =>')
+  await cut.unmount()
+  // And the next turn starts from nothing typed: working again, not coding.
+  await $.turn.start({ text: 'third', turnId: 't3' })
+  const next = await mount(true)
+  expect(await pill(next, 'Working')).toBeDefined()
+  await next.unmount()
+})
+
+test('two tool calls in the same state hand the host the same room source, so the animations are not restarted', async ($, on) => {
+  engine(on)
+  mock.store(on, SPROUT)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, isWorking: true } })
+  const seen: string[] = [await sourceOf(band)]
+  await $.tool.call({ tool: 'Read', file_path: '/a.js' })
+  seen.push(await sourceOf(band))
+  await $.tool.call({ tool: 'Read', file_path: '/g.js' })
+  seen.push(await sourceOf(band))
+  // Working: reading changes nothing in the picture.
+  expect(new Set(seen).size).toBe(1)
+
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'a', new_string: 'b' })
+  const first = await sourceOf(band)
+  expect(first).not.toBe(seen[0])
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'b', new_string: 'c' })
+  expect(await sourceOf(band)).toBe(first)
+  await $.tool.call({ tool: 'Read', file_path: '/b.js' })
+  expect(await sourceOf(band)).toBe(first)
+  await $.tool.call({ tool: 'Write', file_path: '/c.js', content: 'x' })
+  expect(await sourceOf(band)).toBe(first)
+
+  // A passing test also cheers the companion until the next ordinary call: a milestone's own two changes of mood.
+  await $.tool.call({ tool: 'Bash', command: 'yarn test' })
+  expect(await sourceOf(band)).not.toBe(first)
+  await $.tool.call({ tool: 'Read', file_path: '/d.js' })
+  const testing = await sourceOf(band)
+  expect(testing).toContain('ok 12/14')
+  await $.tool.call({ tool: 'Read', file_path: '/h.js' })
+  expect(await sourceOf(band)).toBe(testing)
+  await $.tool.call({ tool: 'Read', file_path: '/e.js' })
+  expect(await sourceOf(band)).toBe(testing)
+  await band.unmount()
+})
+
+test('Customize folds the part and choice rows away, keeps every key and label, and is not stored', async ($, on) => {
+  engine(on)
+  // Lv 1, so the monitor (Lv 4) is still locked.
+  const { written } = keepStore(on, { profile: { xp: 0, day: '2026-12-08', streak: 1, bestStreak: 1 } })
+  mock.clock(on, { now: NOW })
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const keys = async () => (await band.findAll({ type: 'Button' })).map(button => String(button.key))
+  const labelOf = async (key: string) => (await band.find({ type: 'Button', key }))?.props.label
+
+  // Closed: the room, then one row.
+  expect(await labelOf('customize')).toBe('Customize')
+  expect((await band.find({ type: 'Button', key: 'customize' }))?.props.dimColor).toBe(true)
+  expect(await labelOf('copy-room')).toBe('Copy room code')
+  expect(await labelOf('visit-open')).toBe('Visit a friend')
+  expect((await keys()).filter(key => key.startsWith('decor-'))).toEqual([])
+
+  await band.press({ key: 'customize' })
+  expect(await labelOf('customize')).toBe('Done')
+  expect(await labelOf('copy-room')).toBe('Copy room code')
+  const glyphs = ['🎨 Wall', '🪵 Desk', '💻 Computer', '💡 Light', '☕ Drink', '🌱 Plant', '🐾 Pet']
+  for (const [i, slot] of DECOR.entries()) {
+    expect(await labelOf(`decor-part-${slot.slot}`)).toBe(glyphs[i])
+    expect((await band.find({ type: 'Button', key: `decor-part-${slot.slot}` }))?.props.dimColor).toBe(i !== 0)
+  }
+  // The first part's choices, the worn one marked and plain, the others dim.
+  expect(await labelOf('decor-wall-ink')).toBe('✓ Ink')
+  expect((await band.find({ type: 'Button', key: 'decor-wall-ink' }))?.props.dimColor).toBe(false)
+  expect((await band.find({ type: 'Button', key: 'decor-wall-forest' }))?.props.dimColor).toBe(true)
+  await band.press({ key: 'decor-part-computer' })
+  expect(await labelOf('decor-computer-monitor')).toBe('Monitor · Lv 4')
+  expect(await labelOf('decor-computer-laptop')).toBe('✓ Laptop')
+
+  // Done folds it again, and the visit field opens either way.
+  await band.press({ key: 'customize' })
+  expect(await labelOf('customize')).toBe('Customize')
+  expect((await keys()).filter(key => key.startsWith('decor-'))).toEqual([])
+  await band.press({ key: 'visit-open' })
+  expect(await band.find({ type: 'Input', key: 'visit-code' })).toBeDefined()
+  expect(await labelOf('visit-open')).toBe('Cancel visit')
+  await band.press({ key: 'visit-open' })
+
+  // It is a session choice: nothing about it reaches the store, and a new session starts folded.
+  expect(written.filter(entry => /customiz/i.test(entry))).toEqual([])
+  await band.press({ key: 'customize' })
+  await band.unmount()
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const fresh = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(((await fresh.find({ type: 'Button', key: 'customize' }))?.props as { label?: string }).label).toBe('Done')
+  await fresh.unmount()
+})
+
+test('/quest calm pauses every loop in the room, keeps the companion still, and is the stored key calm', async ($, on) => {
+  engine(on)
+  const { written } = keepStore(on, { profile: { xp: 1000, day: '2026-12-08', streak: 1, bestStreak: 1 } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const PAUSED = '}}*{animation-play-state:paused!important}'
+  const moving = await sourceOf(band)
+  expect(moving).not.toContain(PAUSED)
+  expect(moving).toContain('class="b"')
+
+  expect((await $.command.run(typed('calm'))).text).toContain('Calm is on')
+  expect(written.at(-1)).toBe('calm=true')
+  const calm = await sourceOf(band)
+  expect(calm).toContain(PAUSED)
+  // The companion draws without its bob: the rule is in the source and so is the neutral pose.
+  expect(calm).not.toContain('class="b"')
+
+  // A word that is neither on nor off changes nothing.
+  expect((await $.command.run(typed('calm maybe'))).text).toContain('/quest calm on')
+  expect(written.at(-1)).toBe('calm=true')
+
+  // A new session reads it back, and `off` / the bare toggle undo it.
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect(await sourceOf(band)).toContain(PAUSED)
+  expect((await $.command.run(typed('calm off'))).text).toContain('Calm is off')
+  expect(written.at(-1)).toBe('calm=false')
+  expect(await sourceOf(band)).not.toContain(PAUSED)
+  await $.command.run(typed('calm'))
+  expect(written.at(-1)).toBe('calm=true')
+  await $.command.run(typed('calm on'))
+  expect(written.at(-1)).toBe('calm=true')
+  await band.unmount()
+
+  // A friend's room is held still too.
+  const friend = roomCodeOf({ level: 5, decor: DEFAULT_DECOR, keepsakes: [], finds: [] })
+  await $.command.run(typed(`visit ${friend}`))
+  const away = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await sourceOf(away)).toContain(PAUSED)
+  await away.unmount()
+})
+
+test('the calm scan: the companion loops at 0.9 s or slower, everything else at 2 s or slower, visitors exempt, one-shots never loop', () => {
+  const COMPANION = new Set(['bob', 'tap', 'blink'])
+  const VISITOR = new Set(['wings', 'flutter'])
+  const ONE_SHOT = new Set(['confetti', 'hop', 'off', 'on', 'pop', 'ring'])
+  const at = new Date(2026, 11, 8, 14, 0)
+  const parts = DECOR.flatMap(entry => entry.options.map(option => ({ decor: { ...DEFAULT_DECOR, [entry.slot]: option.id } })))
+  const rooms = [
+    ...parts,
+    ...(['coding', 'testing', 'done'] as const).map(agent => ({ agent })),
+    ...(['robin', 'snail', 'hedgehog', 'butterfly'] as const).map(visitor => ({ visitor })),
+    { isWaiting: true },
+    { mood: 'sad' as const },
+    { helpers: 3 },
+    { levelUpAt: at.getTime() - 500 },
+    { isWorking: false },
+  ].map(extra => roomAt(at, 31, { moodAt: at.getTime() - 500, ...extra }))
+  const found = new Map<string, number>()
+  for (const room of rooms) {
+    for (const [, name, seconds, rest] of room.matchAll(/animation:([a-z0-9]+) (\.?\d+(?:\.\d+)?)s([^;}"]*)/g)) {
+      const period = Number(seconds) * (rest?.includes('alternate') === true ? 2 : 1)
+      const loops = rest?.includes('infinite') === true
+      if (name === undefined || rest === undefined) {
+        continue
+      }
+      if (ONE_SHOT.has(name)) {
+        expect(loops, `${name} is a one-shot and must not loop`).toBe(false)
+      } else if (!VISITOR.has(name)) {
+        expect(period, `${name} runs every ${period} s`).toBeGreaterThanOrEqual(COMPANION.has(name) ? 0.9 : loops ? 2 : 0)
+      }
+      found.set(name, Math.min(found.get(name) ?? Infinity, period))
+    }
+  }
+  // The scan saw the companion's hands, a visitor, the one-shots and the ambient loops it is about.
+  for (const name of ['tap', 'bob', 'wings', 'flutter', 'confetti', 'hop', 'ring', 'snip', 'steam', 'rain', 'dots', 'ask']) {
+    expect(found.has(name), `the scan reached ${name}`).toBe(true)
+  }
+  expect(found.get('tap')).toBe(0.9)
+})
+
+test('the level-up ring leaves the companion once, for as long as it takes, and never in a calm room', async ($, on) => {
+  engine(on)
+  // Two XP short of level 2: the turn's own five carry it over.
+  mock.store(on, { profile: { xp: 98, day: '2026-12-08', streak: 1, bestStreak: 1 } })
+  const clock = mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await sourceOf(band)).not.toContain('class="ring"')
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  const ringed = await sourceOf(band)
+  expect(ringed).toContain('class="ring"')
+  // It is drawn invisible and the animation brings it in, time-locked to the moment the level went up.
+  expect(ringed).toMatch(/<circle class="ring"[^>]*opacity="0"/)
+  expect(ringed).toMatch(/\.ring\{[^}]*animation:ring 1\.6s ease-out -?0\.00s 1 both\}/)
+  await band.unmount()
+  // Once the ring has played, a band drawn afterwards has none in its source.
+  await clock.advance(RING_MS + 500)
+  const later = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await sourceOf(later)).not.toContain('class="ring"')
+  await later.unmount()
+
+  // Calm: a quiet room has no flourish.
+  await $.command.run(typed('calm on'))
+  const quiet = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await sourceOf(quiet)).not.toContain('class="ring"')
+  await quiet.unmount()
 })

@@ -6,6 +6,7 @@ import type { Decor, Mood } from '../types'
 // Text `size` in VS Code. Colours inside the room's own art (`nookSvg`) are part of the picture and stay there.
 export const THEME = {
   color: {
+    card: '#171717', // the host's band card: the room's edges fade into it
     accent: '#E8925C', // level, XP start, the active thing
     amber: '#F5B041', // XP end, combo, rewards, medal ring
     success: '#4ADE80', // claimed, done
@@ -26,13 +27,15 @@ export const THEME = {
   size: { svgMin: 11, caption: 11, footnote: 12, body: 13, heading: 15, title: 18 },
   radius: { pill: 6, card: 8, chip: 4, bar: 4 },
   stage: { Egg: '🥚', Sprout: '🌱', Bot: '🤖', Drake: '🐲', Legend: '🏆' },
+  // The glyph before each part of the room in the customizer, keyed by Decor slot.
+  part: { wall: '🎨', desk: '🪵', computer: '💻', lamp: '💡', mug: '☕', plant: '🌱', pet: '🐾' },
   swatch: { ink: '#4A5068', forest: '#3F7A5A', plum: '#7A4F8C', cocoa: '#8A6244', navy: '#3F6FA8' },
   ctx: { warnAt: 70, dangerAt: 90 }, // percent of the context window
-  room: { height: 112 },
+  room: { height: 144 },
   band: { budget: 300, row: 18 }, // px a band may take before the panel scrolls, and one text row
 } as const
 
-export const VERSION = '0.14.1'
+export const VERSION = '0.15.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -540,7 +543,19 @@ export type Nook = {
   isWaiting?: boolean
   /** Drawn for a band-wide strip: the wall and desk run on past both sides of the room. */
   isWide?: boolean
+  /**
+   * What the agent is doing, as a slow state: the caller keys the scene on it, so it changes a few times per turn and
+   * never per tool call. `done` is the cheer after an answer; `idle` is today's art, typing included while `isWorking`.
+   */
+  agent?: 'idle' | 'coding' | 'testing' | 'done'
+  /** `/quest calm`: every loop is paused and the companion holds a neutral pose. */
+  isCalm?: boolean
+  /** When the level last went up: a ring of light leaves the companion once, time-locked to it. */
+  levelUpAt?: number
 }
+
+// How long the level-up ring is drawn from its start.
+export const RING_MS = 1700
 
 // The wide strip: the room in the middle of three room-widths, drawn at a fixed height. The markup's
 // own width is the strip's at that height, so a slot narrower than it trims the sides (`slice`) and
@@ -548,12 +563,13 @@ export type Nook = {
 export const WIDE_HEIGHT = THEME.room.height
 const WIDE_SIDE = 400
 
+// A step lighter than a black wall, so the wall reads as a surface against the host card.
 const WALLS: Record<string, string> = {
-  ink: '#16181F',
-  forest: '#14201A',
-  plum: '#1D1724',
-  cocoa: '#1F1915',
-  navy: '#121A26',
+  ink: '#1B2030',
+  forest: '#192A21',
+  plum: '#261E30',
+  cocoa: '#2A211B',
+  navy: '#172334',
 }
 
 const DESKS: Record<string, readonly [string, string, string]> = {
@@ -612,12 +628,16 @@ const KEYFRAMES =
   '@keyframes bob{0%,100%{transform:none}50%{transform:translateY(-1.5px) scaleY(1.02)}}' +
   '@keyframes hop{0%,100%{transform:none}40%{transform:translateY(-7px) scaleY(1.04)}75%{transform:scale(1.05,.93)}}' +
   '@keyframes blink{0%,94%,100%{transform:scaleY(1)}97%{transform:scaleY(.1)}}' +
-  '@keyframes tap{0%,100%{transform:translateY(0)}50%{transform:translateY(-2.2px)}}' +
+  '@keyframes tap{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}' +
   '@keyframes scroll{from{transform:translateY(0)}to{transform:translateY(-18px)}}' +
   '@keyframes dots{0%,100%{opacity:.15}40%{opacity:1}}' +
   '@keyframes rise{0%{opacity:0;transform:translate(0,0)}30%{opacity:.9}100%{opacity:0;transform:translate(5px,-10px)}}' +
   '@keyframes pop{0%{opacity:0;transform:scale(.3)}40%{opacity:1;transform:scale(1.15)}100%{opacity:0;transform:scale(.8)}}' +
   '@keyframes drop{0%{opacity:0;transform:translateY(0)}20%{opacity:.9}100%{opacity:0;transform:translateY(8px)}}' +
+  '@keyframes snip{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}' +
+  // The confetti is drawn whole where it fell; the animation only brings it down from above.
+  '@keyframes confetti{from{transform:translateY(-7px)}to{transform:translateY(0)}}' +
+  '@keyframes ring{0%{opacity:.9;transform:scale(.4)}100%{opacity:0;transform:scale(2.6)}}' +
   '@keyframes sway{0%,100%{transform:rotate(0)}50%{transform:rotate(3deg)}}' +
   '@keyframes swing{from{transform:rotate(-12deg)}to{transform:rotate(12deg)}}' +
   '@keyframes glow{0%,100%{opacity:1}50%{opacity:.7}}' +
@@ -842,12 +862,16 @@ const moonArt = (phase: number) => {
   const ry = 5.5
   const inner = (rx * Math.abs(Math.cos(2 * Math.PI * phase))).toFixed(2)
   const isCrescent = phase < 0.25 || phase > 0.75
-  const lit = `<path d="M0 ${-ry}A${rx} ${ry} 0 0 1 0 ${ry}A${inner} ${ry} 0 0 ${isCrescent ? 0 : 1} 0 ${-ry}z" fill="#E8E2C8"/>`
-  const glow = Math.abs(phase - 0.5) < 0.2 ? `<ellipse rx="15" ry="9.3" fill="#E8E2C8" opacity=".14"/>` : ''
+  const lit = `<path d="M0 ${-ry}A${rx} ${ry} 0 0 1 0 ${ry}A${inner} ${ry} 0 0 ${isCrescent ? 0 : 1} 0 ${-ry}z" fill="#FFEFB8"/>`
+  // A warm halo whatever the phase, so the moon glows and never reads as a grey disc.
+  const near = Math.abs(phase - 0.5) < 0.2
+  const glow =
+    '<radialGradient id="mh"><stop offset="0" stop-color="#FFE9A8" stop-opacity=".5"/><stop offset="1" stop-color="#FFE9A8" stop-opacity="0"/></radialGradient>' +
+    `<ellipse rx="${near ? 24 : 19}" ry="${near ? 15 : 12}" fill="url(#mh)"/>`
 
   return (
     glow +
-    `<ellipse rx="${rx}" ry="${ry}" fill="#3A4560" opacity=".55"/>` +
+    `<ellipse rx="${rx}" ry="${ry}" fill="#4A5675" opacity=".7"/>` +
     (phase < 0.5 ? lit : `<g transform="scale(-1 1)">${lit}</g>`)
   )
 }
@@ -1005,7 +1029,7 @@ const helpersArt = (count: number, lock: Lock) =>
 
       return (
         `<ellipse cx="${x}" cy="${y + 0.4}" rx="5" ry="1" fill="#000" opacity=".3"/>` +
-        `<g class="helper" style="animation-delay:${lock(1.6, i * 0.53)}">` +
+        `<g class="helper" style="animation-delay:${lock(2.4, i * 0.8)}">` +
         `<rect x="${x - 4}" y="${y - 2.6}" width="3" height="2.6" rx="1" fill="#4A5266"/><rect x="${x + 1}" y="${y - 2.6}" width="3" height="2.6" rx="1" fill="#4A5266"/>` +
         `<path d="M${x} ${y - 11.8}v-2.6" stroke="${line}" stroke-width=".8"/><circle class="led2" cx="${x}" cy="${y - 15}" r="1.1" fill="#7FE0C8"/>` +
         `<rect x="${x - 5}" y="${y - 12}" width="10" height="9.8" rx="3" fill="${body}" stroke="${line}" stroke-width=".8"/>` +
@@ -1119,6 +1143,9 @@ const lampArt = (lamp: string) => {
     default:
       return (
         glow(40, 62, 40, 26) +
+        // The cone is wide enough to wash the shelf's foot and the desk.
+        '<linearGradient id="lc" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F4C26B" stop-opacity=".34"/><stop offset="1" stop-color="#F4C26B" stop-opacity=".03"/></linearGradient>' +
+        '<g class="lit"><path d="M38 49h22L92 77H6z" fill="url(#lc)"/></g>' +
         '<ellipse cx="34" cy="76" rx="10" ry="2" fill="#B9874B"/><path d="M34 76c0-14 2-22 12-30" stroke="#B9874B" stroke-width="2.4" fill="none" stroke-linecap="round"/>' +
         '<path d="M42 40h12l5 9h-22z" fill="#E7B76B"/><path d="M39 49h18l-2 2.5h-14z" fill="#FFE7A8" opacity=".9"/>'
       )
@@ -1195,8 +1222,40 @@ const plantArt = (plant: string) => {
   }
 }
 
-// A screen's picture: code scrolling while the companion works, a dim glow otherwise.
-const screenArt = (id: string, x: number, y: number, w: number, h: number, isWorking: boolean, ink: readonly string[]) => {
+const TEST_ROW_WIDTH = [0.7, 0.5, 0.6]
+
+type Agent = NonNullable<Nook['agent']>
+
+// A screen's picture: test rows while the tests run, code scrolling while the companion works, a dim glow otherwise.
+const screenArt = (
+  id: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  isWorking: boolean,
+  ink: readonly string[],
+  agent: Agent = 'idle',
+) => {
+  if (agent === 'testing') {
+    // Two rows passed, one still running. Static, so the screen is complete at the first frame.
+    const pitch = Math.min(5.2, (h - 6) / 2)
+    const rows = [0, 1, 2]
+      .map(i => {
+        const isPassed = i < 2
+        const top = y + 3 + i * pitch
+
+        return (
+          (isPassed
+            ? `<path d="M${x + 2.4} ${top + 1.2}l1.4 1.5 2.6-3" fill="none" stroke="#4ADE80" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>`
+            : `<circle cx="${x + 4}" cy="${top + 1.2}" r="1.3" fill="#F5B041"/>`) +
+          `<rect x="${x + 8}" y="${top}" width="${((w - 12) * (TEST_ROW_WIDTH[i] ?? 0.6)).toFixed(1)}" height="2" rx="1" fill="${isPassed ? '#9BE8B4' : '#F5C26B'}"/>`
+        )
+      })
+      .join('')
+
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5" fill="#0F2A1E"/>${rows}`
+  }
   const lines = Array.from({ length: 6 }, (_, i) => {
     const width = [0.55, 0.8, 0.4, 0.7, 0.5, 0.65][i] ?? 0.5
     const indent = [0, 3, 3, 6, 3, 0][i] ?? 0
@@ -1206,12 +1265,12 @@ const screenArt = (id: string, x: number, y: number, w: number, h: number, isWor
 
   return (
     `<clipPath id="${id}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5"/></clipPath>` +
-    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5" fill="#0D1117"/>` +
+    `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="1.5" fill="${agent === 'coding' ? '#0E2C38' : '#0D1117'}"/>` +
     `<g clip-path="url(#${id})"><g class="${isWorking ? 'code' : 'idlecode'}">${lines}${isWorking ? lines.replace(/y="([\d.]+)"/g, (_, v: string) => `y="${(Number(v) + 18).toFixed(1)}"`) : ''}</g></g>`
   )
 }
 
-const computerArt = (computer: string, isWorking: boolean) => {
+const computerBody = (computer: string, isWorking: boolean, agent: Agent) => {
   const halo = (cx: number, cy: number, color: string) =>
     isWorking
       ? `<radialGradient id="h${color.slice(1)}"><stop offset="0" stop-color="${color}" stop-opacity=".6"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>` +
@@ -1223,23 +1282,23 @@ const computerArt = (computer: string, isWorking: boolean) => {
       return (
         halo(178, 60, '#67C5B8') +
         '<rect x="156" y="48" width="44" height="25" rx="3" fill="#2B3140" stroke="#3E4658" stroke-width="1.2"/>' +
-        screenArt('scr1', 159, 51, 38, 19, isWorking, code) +
+        screenArt('scr1', 159, 51, 38, 19, isWorking, code, agent) +
         '<rect x="175" y="73" width="6" height="3" fill="#3E4658"/><ellipse cx="178" cy="76" rx="9" ry="1.4" fill="#3E4658"/>'
       )
     case 'crt':
       return (
         halo(178, 60, '#7CFF9B') +
         '<rect x="156" y="47" width="44" height="29" rx="5" fill="#CDBF9F" stroke="#8B7550" stroke-width="1.2"/>' +
-        screenArt('scr1', 160, 51, 31, 21, isWorking, ['#7CFF9B', '#4FD27A']) +
+        screenArt('scr1', 160, 51, 31, 21, isWorking, ['#7CFF9B', '#4FD27A'], agent) +
         '<circle cx="195.5" cy="56" r="1.8" fill="#8B7550"/><circle cx="195.5" cy="62" r="1.8" fill="#8B7550"/><path d="M193 68h5M193 70h5" stroke="#8B7550" stroke-width=".8"/>'
       )
     case 'dual':
       return (
         halo(178, 60, '#67C5B8') +
         '<rect x="152" y="51" width="25" height="19" rx="2.5" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
-        screenArt('scr1', 154.5, 53.5, 20, 14, isWorking, code) +
+        screenArt('scr1', 154.5, 53.5, 20, 14, isWorking, code, agent) +
         '<rect x="179" y="51" width="25" height="19" rx="2.5" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
-        screenArt('scr2', 181.5, 53.5, 20, 14, isWorking, ['#C7A6F4', '#67C5B8']) +
+        screenArt('scr2', 181.5, 53.5, 20, 14, isWorking, ['#C7A6F4', '#67C5B8'], agent) +
         '<path d="M164.5 70v6M191.5 70v6" stroke="#3E4658" stroke-width="2.4"/><path d="M158 76h13M185 76h13" stroke="#3E4658" stroke-width="1.6"/>'
       )
     case 'holo':
@@ -1249,17 +1308,43 @@ const computerArt = (computer: string, isWorking: boolean) => {
         '<g class="float">' +
         halo(178, 58, '#8FF5E6') +
         '<rect x="158" y="48" width="40" height="19" rx="2" fill="#67C5B8" fill-opacity=".12" stroke="#8FF5E6" stroke-opacity=".7" stroke-width=".9"/>' +
-        `<g opacity=".85">${screenArt('scr1', 160, 50, 36, 15, isWorking, ['#8FF5E6', '#C7F9F1'])}</g>` +
+        `<g opacity=".85">${screenArt('scr1', 160, 50, 36, 15, isWorking, ['#8FF5E6', '#C7F9F1'], agent)}</g>` +
         '</g>'
       )
     default:
       return (
         halo(177, 62, '#67C5B8') +
         '<rect x="159" y="52" width="36" height="21" rx="2" fill="#2B3140" stroke="#3E4658" stroke-width="1.1"/>' +
-        screenArt('scr1', 161.5, 54.5, 31, 16, isWorking, code) +
+        screenArt('scr1', 161.5, 54.5, 31, 16, isWorking, code, agent) +
         '<path d="M152 76h50l-3.5-3.5h-43z" fill="#8E95A8"/>'
       )
   }
+}
+
+// Where each computer carries its status light: over the screen, at the middle of its top edge.
+const LIGHT_AT: Record<string, readonly [number, number]> = {
+  laptop: [177, 49.6],
+  monitor: [178, 45.6],
+  crt: [178, 44.6],
+  dual: [178, 48.6],
+  holo: [178, 45.6],
+}
+
+const light = (cx: number, cy: number, color: string) =>
+  `<circle cx="${cx}" cy="${cy}" r="3.6" fill="${color}" opacity=".3"/><circle cx="${cx}" cy="${cy}" r="1.9" fill="${color}"/>`
+
+// A cyan light while it codes, a green and an amber one while the tests run: the state at a glance, with nothing moving.
+const computerArt = (computer: string, isWorking: boolean, agent: Agent = 'idle') => {
+  const [x, y] = LIGHT_AT[computer] ?? [177, 49.6]
+
+  return (
+    computerBody(computer, isWorking, agent) +
+    (agent === 'testing'
+      ? light(x - 3.5, y, '#4ADE80') + light(x + 3.5, y, '#F5B041')
+      : agent === 'coding'
+        ? light(x, y, '#67C5B8')
+        : '')
+  )
 }
 
 // The wall clock tells the real time: its hands turn once in 12 hours, an hour and a minute.
@@ -1290,7 +1375,14 @@ export const nookSvg = (n: Nook) => {
     `${name} ${seconds}s ${easing} ${lock(seconds, shift)} infinite`
   const daily = (name: string) => `${name} 86400s linear ${day(86400)} infinite`
   const since = (n.now - n.moodAt) / 1000
+  const sinceLevelUp = (n.now - (n.levelUpAt ?? 0)) / 1000
   const segs = timelineOf(n)
+  const agent = n.agent ?? 'idle'
+  const isBusy = agent === 'coding' || agent === 'testing'
+  // While it codes or tests the companion steps left so the keyboard and the paws show; a calm room keeps it still.
+  const bx = isBusy ? CX - 9 : CX
+  const kx = CX + 5
+  const isTyping = n.isWorking || isBusy
 
   const style =
     KEYFRAMES +
@@ -1308,6 +1400,9 @@ export const nookSvg = (n: Nook) => {
     `.z{animation:${loop('rise', 5.5, 'ease-out')}}.z2{animation-delay:${lock(5.5, 1.8)}}.z3{animation-delay:${lock(5.5, 3.6)}}` +
     `.tear{animation:${loop('drop', 3, 'ease-in')}}` +
     `.spark{transform-box:fill-box;transform-origin:center;animation:pop 1.4s ease-out ${(-since).toFixed(2)}s 1 both}` +
+    `.confetti{animation:confetti 1.2s ease-out ${(-since).toFixed(2)}s 1 backwards}` +
+    `.ring{transform-box:fill-box;transform-origin:center;animation:ring 1.6s ease-out ${(-sinceLevelUp).toFixed(2)}s 1 both}` +
+    `.snip{animation:${loop('snip', 3.6)}}.snip2{animation-delay:${lock(3.6, 1.8)}}` +
     `.sway,.lantern{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('sway', 8.5)}}.lantern{transform-origin:50% 0}` +
     `.w{transform-box:fill-box;animation:${loop('flap', 2.4)}}.wl{transform-origin:100% 60%}.wr{transform-origin:0 60%;animation-name:flapr}` +
     `.leaf{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('sway', 8.5)}}` +
@@ -1319,7 +1414,7 @@ export const nookSvg = (n: Nook) => {
     `.bird{animation:${loop('bird', 38, 'linear')}}.wings{transform-box:fill-box;transform-origin:center;animation:${loop('wings', 0.5)}}` +
     `.shoot{animation:${loop('shoot', 41, 'ease-out')}}` +
     `.fly{animation:${loop('wander', 9.5)}}.fly2{animation:${loop('wander', 11, 'ease-in-out', 4.7)}}` +
-    `.rain{animation:${loop('rain', 1.6, 'linear')}}.r2{animation-delay:${lock(1.6, 0.5)}}.r3{animation-delay:${lock(1.6, 1.1)}}` +
+    `.rain{animation:${loop('rain', 2.4, 'linear')}}.r2{animation-delay:${lock(2.4, 0.8)}}.r3{animation-delay:${lock(2.4, 1.6)}}` +
     `.halo{animation:${loop('halo', 4.5)}}.cap{animation:${daily('cap')}}` +
     `.aurora{animation:${loop('aurora', 14)}}.balloon{animation:${loop('balloon', 70)}}` +
     `.scarf{transform-box:fill-box;transform-origin:50% 0;animation:${loop('sway', 6.5)}}` +
@@ -1332,15 +1427,15 @@ export const nookSvg = (n: Nook) => {
     `.tail{transform-box:fill-box;transform-origin:0 100%;animation:${loop('tail', 3.6)}}` +
     `.purr{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('breathe', 4.6)}}` +
     `.code{animation:${loop('scroll', 4, 'linear')}}.idlecode{opacity:.35}` +
-    `.tap{transform-box:fill-box;animation:${loop('tap', 0.34)}}.tap2{animation:${loop('tap', 0.34, 'ease-in-out', 0.17)}}` +
+    `.tap{transform-box:fill-box;animation:${loop('tap', 0.9)}}.tap2{animation:${loop('tap', 0.9, 'ease-in-out', 0.45)}}` +
     `.visitor{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('bob', 2.6)}}` +
     `.creep{animation:${loop('creep', 14)}}.hover{animation:${loop('float', 2.2)}}` +
     `.flutter{transform-box:fill-box;animation:${loop('flutter', 0.4)}}.fl{transform-origin:100% 50%}.fr{transform-origin:0 50%}` +
     '@keyframes creep{0%,100%{transform:translateX(0)}50%{transform:translateX(-3px)}}' +
     '@keyframes flutter{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.35)}}' +
-    `.helper{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('bob', 1.6)}}.led2{animation:${loop('dots', 1.4)}}` +
-    `.dot{animation:${loop('dots', 1.4)}}.dot2{animation-delay:${lock(1.4, 0.47)}}.dot3{animation-delay:${lock(1.4, 0.94)}}` +
-    `@keyframes ask{0%,100%{opacity:1}50%{opacity:.25}}.ask{animation:${loop('ask', 1.2)}}` +
+    `.helper{transform-box:fill-box;transform-origin:50% 100%;animation:${loop('bob', 2.4)}}.led2{animation:${loop('dots', 2.1)}}` +
+    `.dot{animation:${loop('dots', 2.1)}}.dot2{animation-delay:${lock(2.1, 0.7)}}.dot3{animation-delay:${lock(2.1, 1.4)}}` +
+    `@keyframes ask{0%,100%{opacity:1}50%{opacity:.25}}.ask{animation:${loop('ask', 2)}}` +
     segs
       .map(
         seg =>
@@ -1348,7 +1443,8 @@ export const nookSvg = (n: Nook) => {
           (seg.to === null ? '}' : `,off .4s ${seg.to.toFixed(2)}s forwards}`),
       )
       .join('') +
-    MOTION_HELD
+    MOTION_HELD +
+    (n.isCalm === true ? '*{animation-play-state:paused!important}' : '')
 
   const [deskFront, deskTop, deskGrain] = DESKS[n.decor.desk] ?? ['#3A2C24', '#4A382D', '#2C211B']
   const isWinter = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)
@@ -1397,10 +1493,11 @@ export const nookSvg = (n: Nook) => {
       : ''
   const [capBand, scarfHalf] = WEAR[stage.name] ?? [25, 15.1]
   const wear = (isWinter ? scarfArt(scarfHalf) : '') + nightcapArt(capBand)
+  const lean = agent === 'testing' ? `rotate(5 ${bx} ${BASE})` : ''
   const mascot =
-    `<ellipse cx="${CX}" cy="77" rx="25" ry="1.8" fill="#000" opacity=".3"/>` +
-    `<ellipse cx="${CX}" cy="74.6" rx="22" ry="3.4" fill="#8A4B5E"/><ellipse cx="${CX}" cy="73.6" rx="17" ry="1.8" fill="#A35E72" opacity=".8"/>` +
-    `<g transform="translate(${CX - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="b">${bodyOf(stage)}${faces}${wear}</g></g>${sparkles}</g>`
+    `<ellipse cx="${bx}" cy="77" rx="25" ry="1.8" fill="#000" opacity=".3"/>` +
+    `<ellipse cx="${bx}" cy="74.6" rx="22" ry="3.4" fill="#8A4B5E"/><ellipse cx="${bx}" cy="73.6" rx="17" ry="1.8" fill="#A35E72" opacity=".8"/>` +
+    `<g transform="${lean}"><g transform="translate(${bx - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="${n.isCalm === true ? '' : 'b'}">${bodyOf(stage)}${faces}${wear}</g></g>${sparkles}</g></g>`
   // The thinking dots give way to the mark: Claude is not thinking now, it is waiting on you.
   const waiting = n.isWaiting === true
     ? `<g class="ask"><path d="M${CX + 33} 20l-5 6 1-6z" fill="#D9534F"/>` +
@@ -1408,13 +1505,44 @@ export const nookSvg = (n: Nook) => {
       `<rect x="${CX + 32.7}" y="6" width="2.6" height="8" rx="1.3" fill="#FFFFFF"/>` +
       `<circle cx="${CX + 34}" cy="17" r="1.5" fill="#FFFFFF"/></g>`
     : ''
-  const working = n.isWorking
-    ? `<rect x="${CX - 20}" y="70.5" width="40" height="5.5" rx="1.6" fill="#2B3140" stroke="#3E4658" stroke-width=".8"/>` +
-      `<path d="M${CX - 17} 73h34" stroke="#5A6378" stroke-width="1.2" stroke-dasharray="2 1.2"/>` +
-      `<g class="tap"><ellipse cx="${CX - 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
-      `<g class="tap tap2"><ellipse cx="${CX + 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
-      (n.isWaiting === true ? '' : [0, 1, 2].map(i => `<circle class="dot${i > 0 ? ` dot${i + 1}` : ''}" cx="${CX + 24 + i * 5}" cy="${26 - i * 2}" r="1.3" fill="#E6E1D6"/>`).join(''))
+  // Two snippets float above the desk while it codes or tests: 8 units, so 12 px at the 144 px room. They are
+  // decoration (the pill and the title carry the state) and move a little every 3.6 s.
+  const snippets = (first: string, second: string, firstColor: string, secondColor: string) =>
+    `<g class="snip"><text x="${bx + 22}" y="35" font-family="ui-monospace,Menlo,monospace" font-size="8" font-weight="700" fill="${firstColor}">${first}</text></g>` +
+    `<g class="snip snip2"><text x="${bx - 38}" y="47" font-family="ui-monospace,Menlo,monospace" font-size="8.5" font-weight="700" fill="${secondColor}">${second}</text></g>`
+  const working = isTyping
+    ? `<rect x="${kx - 20}" y="70.5" width="40" height="5.5" rx="1.6" fill="#2B3140" stroke="#3E4658" stroke-width=".8"/>` +
+      `<path d="M${kx - 17} 73h34" stroke="#5A6378" stroke-width="1.2" stroke-dasharray="2 1.2"/>` +
+      `<g class="tap"><ellipse cx="${kx - 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
+      `<g class="tap tap2"><ellipse cx="${kx + 10}" cy="70.5" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
+      (n.isWaiting === true
+        ? ''
+        : [0, 1, 2].map(i => `<circle class="dot${i > 0 ? ` dot${i + 1}` : ''}" cx="${CX + 24 + i * 5}" cy="${26 - i * 2}" r="1.3" fill="#E6E1D6"/>`).join('')) +
+      (n.isWaiting === true || !isBusy
+        ? ''
+        : agent === 'testing'
+          ? snippets('ok 12/14', '✓ ✓ …', '#7DE0A0', '#F5B041')
+          : snippets('fn() =>', '{ }', '#7FD6E0', '#F5B041'))
     : ''
+  // The burst lands once and rests where it fell, so the picture is whole with no animation running.
+  const confetti =
+    agent === 'done'
+      ? `<g class="confetti">${(
+          [
+            [-30, 14, '#FFC94D'], [-22, 6, '#6FB7E8'], [-12, 18, '#E8925C'], [-4, 5, '#7BC47F'], [6, 15, '#FFC94D'], [16, 7, '#E5655A'],
+            [26, 17, '#6FB7E8'], [34, 9, '#7BC47F'], [-36, 30, '#E5655A'], [40, 28, '#FFC94D'], [-18, 28, '#7BC47F'], [22, 30, '#E8925C'],
+          ] as const
+        )
+          .map(([dx, y, color], i) =>
+            `<rect x="${bx + dx}" y="${y}" width="${i % 3 === 0 ? 3.2 : 2.4}" height="${i % 2 === 0 ? 1.6 : 2.6}" rx=".5" fill="${color}" transform="rotate(${i * 37} ${bx + dx} ${y})"/>`)
+          .join('')}</g>`
+      : ''
+  // One ring of light leaves the companion when the level goes up. It starts invisible by design: it is
+  // a flourish, not content, and a surface that holds the frame still shows it at the frame it is time-locked to.
+  const ring =
+    n.levelUpAt !== undefined && sinceLevelUp >= 0 && sinceLevelUp * 1000 < RING_MS && n.isCalm !== true
+      ? `<circle class="ring" cx="${bx}" cy="50" r="14" fill="none" stroke="${THEME.color.amber}" stroke-width="2" opacity="0"/>`
+      : ''
   // Light: the lamp warms the desk and the companion's near side, the screen cools its far side
   // while it works, and the window throws the hour's colour onto the desk.
   const lampColor = LAMP_LIGHT[n.decor.lamp] ?? '#F4C26B'
@@ -1424,7 +1552,7 @@ export const nookSvg = (n: Nook) => {
   const rims =
     `<radialGradient id="wr"><stop offset="0" stop-color="${lampColor}" stop-opacity=".28"/><stop offset="1" stop-color="${lampColor}" stop-opacity="0"/></radialGradient>` +
     `<g class="lit"><ellipse cx="${CX - 22}" cy="48" rx="16" ry="24" fill="url(#wr)"/></g>` +
-    (n.isWorking
+    (isTyping
       ? '<radialGradient id="cr"><stop offset="0" stop-color="#7FD6E0" stop-opacity=".3"/><stop offset="1" stop-color="#7FD6E0" stop-opacity="0"/></radialGradient>' +
         `<ellipse cx="${CX + 24}" cy="50" rx="16" ry="22" fill="url(#cr)"/>`
       : '')
@@ -1448,7 +1576,7 @@ export const nookSvg = (n: Nook) => {
     shade(354, 11) +
     (n.isChestReady ? shade(384, 13) : '')
   const vignette =
-    '<radialGradient id="vg" cx=".5" cy=".45" r=".75"><stop offset=".55" stop-color="#0B0C12" stop-opacity="0"/><stop offset="1" stop-color="#0B0C12" stop-opacity=".45"/></radialGradient>' +
+    `<radialGradient id="vg" cx=".5" cy=".45" r=".75"><stop offset=".6" stop-color="${THEME.color.card}" stop-opacity="0"/><stop offset="1" stop-color="${THEME.color.card}" stop-opacity=".55"/></radialGradient>` +
     `<rect x="${-side}" width="${400 + 2 * side}" height="96" rx="10" fill="url(#vg)"/>`
   const header =
     side === 0
@@ -1464,6 +1592,8 @@ export const nookSvg = (n: Nook) => {
     `<clipPath id="room"><rect x="${-side}" width="${400 + 2 * side}" height="96" rx="10"/></clipPath></defs>` +
     '<g clip-path="url(#room)">' +
     `<rect x="${-side}" y="0" width="${400 + 2 * side}" height="96" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
+    // Faint panel lines give the wall a surface, so the flanks are not flat.
+    `<path d="${Array.from({ length: Math.floor((400 + 2 * side) / 50) + 1 }, (_, i) => `M${-side + i * 50} 0v76`).join('')}" stroke="#FFFFFF" stroke-width=".7" opacity=".05"/>` +
     skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter, n.now) +
     flowersArt(n.quests, lock) +
     petArt(n.decor.pet) +
@@ -1478,16 +1608,22 @@ export const nookSvg = (n: Nook) => {
     `<rect x="${-side}" y="82" width="${400 + 2 * side}" height="1.4" fill="${mix(deskTop, '#FFFFFF', 0.16)}"/>` +
     `<path d="M40 90h70M240 91h90" stroke="${deskGrain}" stroke-width=".9" opacity=".7"/>` +
     spill +
+    (isBusy
+      ? '<radialGradient id="cs"><stop offset="0" stop-color="#7FD6E0" stop-opacity=".42"/><stop offset="1" stop-color="#7FD6E0" stop-opacity="0"/></radialGradient>' +
+        '<ellipse cx="178" cy="79" rx="38" ry="5" fill="url(#cs)"/>'
+      : '') +
     warmth +
     shadows +
     lampArt(n.decor.lamp) +
     mugArt(n.decor.mug, n.tier) +
-    computerArt(n.decor.computer, n.isWorking) +
+    computerArt(n.decor.computer, isTyping, agent) +
     mascot +
+    confetti +
     working +
     helpersArt(n.helpers, lock) +
     rims +
     plantArt(n.decor.plant) +
+    ring +
     vignette +
     chest +
     waiting +
