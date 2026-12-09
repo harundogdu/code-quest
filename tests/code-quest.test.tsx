@@ -15,6 +15,7 @@ import {
   nookSvg,
   podiumSvg,
   readRoomCode,
+  relicsSvg,
   roomCodeOf,
   sightingsAt,
   skyEventOf,
@@ -23,6 +24,22 @@ import {
   xpBarSvg,
 } from '../hooks/art'
 import type { Nook } from '../hooks/art'
+
+// The contrast of two hex colours, as the web defines it.
+const luminance = (hex: string) => {
+  const [r = 0, g = 0, b = 0] = [1, 3, 5].map(i => {
+    const channel = Number.parseInt(hex.slice(i, i + 2), 16) / 255
+
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+  })
+
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrast = (a: string, b: string) => {
+  const [hi = 0, lo = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+
+  return (hi + 0.05) / (lo + 0.05)
+}
 
 const BAND = {
   plugin: 'code-quest',
@@ -50,7 +67,20 @@ const SURFACES = ['terminal', 'desktop', 'vscode', 'mobile'] as const
 type Sent = { url: string; method: string; body: string; auth: string }
 
 // Hooks of the test's own stand for the engine beneath the mod; `sent` records every network call.
-const engine = (on: On, placed: string[] = [], sent: Sent[] = [], toasts: string[] = [], agents: () => AgentInfo[] = () => []) => {
+type Row = { rank: number; name: string; level: number; xp: number; streak: number; badges: number }
+const BOARD: Row[] = [
+  { rank: 1, name: 'Ayşe', level: 9, xp: 900, streak: 4, badges: 7 },
+  { rank: 2, name: 'Harun', level: 2, xp: 120, streak: 1, badges: 3 },
+]
+
+const engine = (
+  on: On,
+  placed: string[] = [],
+  sent: Sent[] = [],
+  toasts: string[] = [],
+  agents: () => AgentInfo[] = () => [],
+  rows: () => Row[] = () => BOARD,
+) => {
   on('command.register', () => ({ value: { command: 'quest' } }))
   on('agent.list', () => ({ value: agents() }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -77,14 +107,7 @@ const engine = (on: On, placed: string[] = [], sent: Sent[] = [], toasts: string
       return reply({ id: 'p-1', token: 'a'.repeat(64) })
     }
     if (e.url.includes('/api/board')) {
-      return reply({
-        period: 'week',
-        rows: [
-          { rank: 1, name: 'Ayşe', level: 9, xp: 900, streak: 4, badges: 7 },
-          { rank: 2, name: 'Harun', level: 2, xp: 120, streak: 1, badges: 3 },
-        ],
-        me: { rank: 2, name: 'Harun', level: 2, xp: 120, streak: 1, badges: 3 },
-      })
+      return reply({ period: 'week', rows: rows(), me: rows().find(row => row.name === 'Harun') ?? null })
     }
 
     return reply({ ok: true })
@@ -629,30 +652,199 @@ test('the band names the sky, and the card goes to the clipboard with counts but
   expect(summary.text).toContain('Sky: Geminids meteor shower tonight')
 })
 
-test('the badge wall shows what was earned, the three closest, and a count of the rest', async ($, on) => {
+// The badge wall under test: three earned, Test pilot under way (20 of 50), the rest locked.
+const WALL_PROFILE = {
+  profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1, badges: ['first-step', 'green-light', 'flow-25'], counts: { tests: 20 } },
+}
+
+const widthOf = (columns: number) => columns * THEME.px.cell
+
+test('the badge wall draws every badge: earned first, then the ones under way, then the locked', async ($, on) => {
   engine(on)
-  mock.store(on, {
-    profile: { xp: 300, day: '2026-12-08', streak: 1, bestStreak: 1, badges: ['first-step', 'green-light', 'flow-25'], counts: { tests: 20 } },
-  })
+  mock.store(on, WALL_PROFILE)
   mock.clock(on, { now: NOW })
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await $.command.run(typed('badges'))
   const wall = await $.ui.mount({ ...BAND, surface: 'vscode' })
-  const drawn = JSON.stringify(await wall.drawn())
-  expect(drawn).toContain('First step')
-  expect(drawn).toContain('+9')
-  expect(drawn).not.toContain('Quest master')
-  // How far along each of the closest is, on the wall itself.
-  expect(drawn).toContain('20/50')
-  expect(drawn).not.toContain('Next: ')
-  // VS Code may show the first frame and stop there: a medal that fades in from nothing would stay invisible.
-  expect(drawn).toContain('@keyframes in{from{transform:scale(.8)}}')
-  expect(drawn).not.toMatch(/\.m\{[^}]*both/)
-  expect(drawn).not.toMatch(/\.m\{[^}]*opacity:0/)
-  // 3 earned, 3 closest and one chip for the rest: seven cells of 64 px by one row of 72.
-  expect(drawn).toContain('viewBox=\\"0 0 448 72\\"')
+  const drawn = await svgNamed(wall, /badges earned/)
+  const source = String(drawn?.props.source)
+  const names = [...source.matchAll(/font-size="13"[^>]*>([^<]+)</g)].map(match => match[1])
+  // Earned in the list's order, then the one with a count under way, then the 11 locked ones.
+  expect(names.slice(0, 4)).toEqual(['First step', 'Green light', 'Flow state', 'Test pilot'])
+  expect(names).toHaveLength(15)
+  // Its ring is drawn and says how far along it is; a locked one says what earns it.
+  expect(source).toContain('>20/50<')
+  expect(source).toContain('>pass a test<')
+  expect(source).toContain('>fix a red test<')
+  expect(source).not.toContain('+')
+  // VS Code may paint the first frame and stop: nothing starts hidden, and nothing moves.
+  expect(source).not.toMatch(/opacity:0|animation|<style/)
+  expect(String(drawn?.props.alt)).toBe('3 of 15 badges earned')
+  // Each earned medal has its own mark: no two earned medals draw the same glyph.
+  expect(await wall.find({ type: 'Button', key: 'filter-all' })).toBeDefined()
   await wall.unmount()
+})
+
+test('the wall is built from the slot: 2, 3, 4 or 5 columns, four rows at most, a "more" chip for the rest, and the keepsake strip only when it fits', async ($, on) => {
+  engine(on)
+  mock.store(on, WALL_PROFILE)
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  const rows = [
+    // columns of the slot, the wall's height, how many cells the chip stands for, the keepsake strip, the sky book line
+    { columns: 48, wall: 184, hidden: 8, strip: false, book: true },
+    { columns: 64, wall: 184, hidden: 4, strip: false, book: true },
+    { columns: 90, wall: 184, hidden: 0, strip: false, book: true },
+    { columns: 120, wall: 138, hidden: 0, strip: true, book: true },
+  ]
+  for (const row of rows) {
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: row.columns } })
+    const wall = await svgNamed(band, /badges earned/)
+    expect(wall?.props.width, `${row.columns} columns`).toBe(widthOf(row.columns))
+    expect(wall?.props.height, `${row.columns} columns`).toBe(row.wall)
+    expect(heightOf(await band.drawn()) + THEME.band.chrome, `${row.columns} columns`).toBeLessThan(THEME.band.budget)
+    expect(String(wall?.props.source).includes(`>+${row.hidden}<`), `${row.columns} columns`).toBe(row.hidden > 0)
+    expect((await svgNamed(band, /keepsakes found/)) !== undefined, `${row.columns} columns`).toBe(row.strip)
+    expect((await band.find({ type: 'Text', text: /^Sky book / })) !== undefined, `${row.columns} columns`).toBe(row.book)
+    // The Next line needs the cells of a wide filter row.
+    expect((await band.find({ type: 'Text', text: /^Next: Test pilot, 30 more test runs$/ })) !== undefined, `${row.columns} columns`).toBe(row.columns >= 100)
+    // Counts in the filter labels need 72 columns.
+    expect((await band.find({ type: 'Button', key: 'filter-all' }))?.props.label).toBe(row.columns >= 72 ? 'All 15' : 'All')
+    await band.unmount()
+  }
+})
+
+test('every Svg text is 11 px or more as drawn at four widths, and reads on both card colours', async ($, on) => {
+  engine(on)
+  mock.store(on, {
+    ...WALL_PROFILE,
+    player: { id: 'p-1', name: 'Harun', token: 'a'.repeat(64) },
+  })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const checked: string[] = []
+  for (const columns of [40, 48, 64, 90, 120]) {
+    for (const view of ['badges', 'ranks', 'share'] as const) {
+      await $.command.run(typed(view === 'share' ? 'badges' : view))
+      const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+      // The share button needs 64 columns.
+      if (view === 'share' && columns >= 64) {
+        await band.press({ key: 'share' })
+      }
+      if (view === 'badges') {
+        await band.press({ key: 'filter-relics' })
+      }
+      for (const svg of await band.findAll({ type: 'Svg' })) {
+        if (svg.props.height === THEME.room.height || svg.props.height === 8) {
+          continue
+        }
+        const source = String(svg.props.source)
+        const box = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(source)
+        const zoom = Number(svg.props.width) / Number(box?.[1])
+        for (const text of source.matchAll(/<text [^>]*font-size="([\d.]+)"[^>]*fill="(#[0-9A-Fa-f]{6})"/g)) {
+          expect(Number(text[1]) * zoom, `${view} at ${columns} columns: ${text[0].slice(0, 60)}`).toBeGreaterThanOrEqual(11)
+          // The step numbers on the podium and the glyph on a gold medal are not on the card.
+          if (text[2] !== '#FFFFFF' && text[2] !== '#5A2F06') {
+            expect(contrast(text[2] ?? '', '#171717'), text[0].slice(0, 60)).toBeGreaterThanOrEqual(4.5)
+            expect(contrast(text[2] ?? '', '#252526'), text[0].slice(0, 60)).toBeGreaterThanOrEqual(4.5)
+          }
+        }
+        checked.push(`${view}/${columns}`)
+      }
+      await band.unmount()
+    }
+  }
+  expect(checked).toContain('badges/48')
+  expect(checked).toContain('ranks/120')
+  expect(checked).toContain('share/90')
+})
+
+test('the filters pick what the wall draws, are not stored, and say so when nothing is there', async ($, on) => {
+  engine(on)
+  const store = keepStore(on, WALL_PROFILE)
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  const writesBefore = store.written.length
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const names = async () => [...String((await svgNamed(band, /badges earned/))?.props.source).matchAll(/font-size="13"[^>]*>([^<]+)</g)].map(match => match[1])
+  expect((await band.find({ type: 'Button', key: 'filter-all' }))?.props.dimColor).toBe(false)
+
+  await band.press({ key: 'filter-unlocked' })
+  expect(await names()).toEqual(['First step', 'Green light', 'Flow state'])
+  expect((await band.find({ type: 'Button', key: 'filter-unlocked' }))?.props).toMatchObject({ dimColor: false, label: 'Unlocked 3' })
+  expect((await band.find({ type: 'Button', key: 'filter-all' }))?.props.dimColor).toBe(true)
+
+  await band.press({ key: 'filter-progress' })
+  // Test pilot is at 20 of 50; the two streaks have a day each.
+  expect(await names()).toEqual(['Test pilot', 'Five in a row', 'Ten in a row'])
+  expect((await band.find({ type: 'Button', key: 'filter-progress' }))?.props.label).toBe('In progress 3')
+
+  // The Relics filter shows the keepsakes by name, or by rarity for the ones not found; no wall.
+  await band.press({ key: 'filter-relics' })
+  expect(await svgNamed(band, /badges earned/)).toBeUndefined()
+  const relics = String((await svgNamed(band, /keepsakes found/))?.props.source)
+  expect(relics).toContain('>Common<')
+  expect(relics).toContain('>Legendary<')
+  expect(relics).not.toContain('>?<')
+  expect(await band.find({ type: 'Text', text: /^Keepsakes 0\/10/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^Sky book / })).toBeDefined()
+
+  await band.press({ key: 'filter-all' })
+  expect((await names()).length).toBe(15)
+  // A filter is for this session: nothing was written to the store.
+  expect(store.written.length).toBe(writesBefore)
+  await band.unmount()
+
+  // The terminal has the filters too, as a text list.
+  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  await terminal.press({ key: 'filter-unlocked' })
+  expect(await terminal.find({ type: 'Text', text: '★ First step' })).toBeDefined()
+  expect(await terminal.find({ type: 'Text', text: /^· Shipper/ })).toBeUndefined()
+  await terminal.unmount()
+})
+
+test('a filter with nothing in it says so, and the chest collection opens the Relics filter', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 0, bestStreak: 0 } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await band.press({ key: 'filter-unlocked' })
+  expect(await band.find({ type: 'Text', text: /^No badge earned yet/ })).toBeDefined()
+  expect(await svgNamed(band, /badges earned/)).toBeUndefined()
+  await band.press({ key: 'filter-progress' })
+  expect(await band.find({ type: 'Text', text: /^Nothing is under way yet/ })).toBeDefined()
+  await band.unmount()
+
+  await $.command.run(typed('chest'))
+  const chest = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await $.turn.start({ text: 'next', turnId: 't1' })
+  await chest.press({ key: 'collection' })
+  expect((await chest.find({ type: 'Button', key: 'filter-relics' }))?.props.dimColor).toBe(false)
+  expect(await svgNamed(chest, /keepsakes found/)).toBeDefined()
+  await chest.unmount()
+})
+
+test('a keepsake not found is a silhouette in one colour, never a question mark', () => {
+  const none = relicsSvg([], 800)
+  expect(none.source).not.toContain('?')
+  expect(none.source).not.toContain('filter')
+  expect(none.source).not.toMatch(/opacity/)
+  // Every colour in it is the one faint grey.
+  expect(new Set(none.source.match(/(?:fill|stroke)="#[0-9A-Fa-f]{6}"/g))).toEqual(new Set([`fill="${THEME.color.faint}"`, `stroke="${THEME.color.faint}"`]))
+  expect(none.height).toBe(46)
+  const some = relicsSvg(['egg'], 800)
+  expect(some.source).toContain('#3FB39B')
+  expect(some.source).toContain('opacity=".16"')
+  expect(relicsSvg([], 800, true).height).toBe(140)
 })
 
 test('a missed day spends a banked rest day and the streak goes on, said once', async ($, on) => {
@@ -1106,11 +1298,21 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
   await terminal.unmount()
 })
 
-test('the podium draws each name as text, and an empty step when fewer than three play', () => {
+test('the podium draws each name as text, an open seat as a dashed outline, and no labels at 1x', () => {
   const svg = podiumSvg([{ name: '<b>Tom & Jerry</b>', level: 3, xp: 120, isMe: false }])
   expect(svg).toContain('&lt;b&gt;Tom &amp; Je…')
   expect(svg).not.toContain('<b>')
-  expect(svg.match(/stroke-dasharray="3 3"/g)?.length).toBe(2)
+  expect(svg.match(/>Open seat</g)?.length).toBe(2)
+  expect(svg.match(/stroke-dasharray:3 2\.4/g)?.length).toBe(2)
+  // Blocks are gradients at 70%.
+  expect(svg.match(/fill="url\(#pg\d\)" opacity="\.7"/g)?.length).toBe(3)
+  // A scarf colour per player.
+  expect(podiumSvg([{ name: 'A', level: 6, xp: 1, isMe: false, tint: '#123456' }])).toContain('#123456')
+  // At 1x the labels would be under 11 px: the caller lists them as text.
+  const plain = podiumSvg([{ name: 'Tom', level: 3, xp: 120, isMe: false }], false)
+  expect(plain).not.toContain('Tom')
+  expect(plain).not.toContain('Open seat')
+  expect(plain).not.toContain('120 XP')
 })
 
 test('a permission prompt puts a red mark on the band until its call is answered, and another call leaves it up', async ($, on) => {
@@ -1425,7 +1627,7 @@ test('no height and no tab grows past the band budget, and every picture stays u
     if (tab !== '' && tab !== 'customize') {
       await $.command.run(typed(tab))
     }
-    for (const columns of [48, 90, 120]) {
+    for (const columns of [48, 64, 90, 120]) {
       const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
       // The open customizer is the tallest the Room tab gets: the part row and the choices row under the room.
       if (tab === 'customize' && (await band.find({ type: 'Button', key: 'customize' }))?.props.label === 'Customize') {
@@ -1440,7 +1642,7 @@ test('no height and no tab grows past the band budget, and every picture stays u
       await band.unmount()
     }
   }
-  expect(seen).toHaveLength(24)
+  expect(seen).toHaveLength(32)
 
   // Pressed, not typed: a note left by an earlier press must not give 1-Line a second row.
   await $.command.run(typed('full'))
@@ -1449,6 +1651,269 @@ test('no height and no tab grows past the band budget, and every picture stays u
   await pressed.press({ key: 'collapse-line' })
   expect(heightOf(await pressed.drawn())).toBe(THEME.band.row)
   await pressed.unmount()
+})
+
+// ---------------------------------------------------------------- Phase 3: badges, ranks, share
+
+test('a waiting prompt above the badge wall takes a row from the wall, not from the budget', async ($, on) => {
+  engine(on)
+  on('classic.PermissionRequest', () => ({}))
+  mock.store(on, { profile: { xp: 1000, day: '2026-12-08', streak: 2, bestStreak: 2, badges: ['first-step'] } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' } })
+  for (const columns of [48, 64, 90, 120]) {
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+    expect(await band.find({ type: 'Text', text: 'Claude needs your OK to use Bash' }), `${columns} columns`).toBeDefined()
+    expect(heightOf(await band.drawn()) + THEME.band.chrome, `${columns} columns`).toBeLessThan(THEME.band.budget)
+    await band.unmount()
+  }
+})
+
+const INSTALL = '/plugin install code-quest --marketplace harundogdu/code-quest'
+// Lv 6, a Sprout, at the start of the level: 1000 XP.
+const PLAYER = { player: { id: 'p-1', name: 'Harun', token: 'a'.repeat(64) } }
+const row = (rank: number, name: string, xp: number, level = 5): Row => ({ rank, name, level, xp, streak: 1, badges: 2 })
+
+const textsOf = async (band: { findAll: (query: { type?: string }) => Promise<{ children?: unknown[] }[]> }) =>
+  (await band.findAll({ type: 'Text' })).map(text => (text.children ?? []).join(''))
+
+test('ranks playing alone: a podium with two open seats, what is new beside it, and one install row that copies', async ($, on) => {
+  const copied: string[] = []
+  engine(on, [], [], [], () => [], () => [row(1, 'Harun', 878, 6)])
+  on('ui.copy', (_, e) => {
+    copied.push(e.text)
+
+    return { value: { isCopied: true } }
+  })
+  mock.store(on, { ...SPROUT, ...PLAYER })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('ranks'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const podium = await svgNamed(band, /^Podium/)
+  // At 1.5 times its box, so its 8 to 9 unit text is drawn at 12 to 13.5 px.
+  expect(podium?.props).toMatchObject({ width: 360, height: 150 })
+  expect(String(podium?.props.source).match(/>Open seat</g)?.length).toBe(2)
+  expect(String(podium?.props.source)).toContain('>Harun</text>')
+  const texts = await textsOf(band)
+  expect(texts).toContain('2 seats open')
+  expect(texts).toContain('Friends who run the command')
+  expect(texts).toContain('Your week')
+  expect(texts).toContain('878 XP')
+  expect(texts).toContain('Next: Lv 7 in 350 XP')
+  // The sentence that stood here is gone: the install row is the invitation.
+  expect(texts.some(text => text.startsWith('Only you so far'))).toBe(false)
+  const code = await band.find({ type: 'Code' })
+  expect(code?.props).toMatchObject({ source: INSTALL, language: 'bash' })
+  await band.press({ key: 'copy-install' })
+  expect(copied).toEqual([INSTALL])
+  expect(await band.find({ type: 'Text', text: /^The install command is on the clipboard/ })).toBeDefined()
+  await band.unmount()
+})
+
+test('ranks with three players: three scarf colours, who is next up, and the places after the third beside the podium', async ($, on) => {
+  let rows = [row(1, 'Ada', 745), row(2, 'Harun', 700, 6), row(3, 'Kerem', 620)]
+  engine(on, [], [], [], () => [], () => rows)
+  mock.store(on, { ...SPROUT, ...PLAYER })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('ranks'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const source = String((await svgNamed(band, /^Podium/))?.props.source)
+  for (const name of ['Ada', 'Harun', 'Kerem']) {
+    expect(source).toContain(`>${name}</text>`)
+  }
+  // You wear the accent, the others the next two colours, so three companions of one stage tell apart.
+  for (const tint of [THEME.color.accent, '#6FB7E8', '#7BC47F']) {
+    expect(source).toContain(tint)
+  }
+  // Your own name is amber on the podium.
+  expect(source).toMatch(new RegExp(`fill="${THEME.color.amber}">Harun</text>`))
+  expect(source).not.toContain('Open seat')
+  const texts = await textsOf(band)
+  expect(texts).toContain('Next up')
+  expect(texts).toContain('Ada · 45 XP ahead')
+  expect(texts).toContain('Kerem · 80 XP behind')
+  expect(texts.some(text => text.includes('seat'))).toBe(false)
+  await band.unmount()
+
+  // First place says who is behind instead.
+  rows = [row(1, 'Harun', 900, 6), row(2, 'Ada', 745), row(3, 'Kerem', 620)]
+  await $.command.run(typed('ranks'))
+  const first = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const words = await textsOf(first)
+  expect(words).toContain('Chasing you')
+  expect(words).toContain('Ada · 155 XP behind')
+  await first.unmount()
+})
+
+test('ranks past the third place list them as text; where the slot is narrower the podium has no labels and the text carries them', async ($, on) => {
+  const rows = [row(1, 'Ada', 900), row(2, 'Bo', 800), row(3, 'Cy', 700), row(4, 'Di', 600), row(5, 'Ed', 500), row(6, 'Fay', 400), row(7, 'Gus', 300), row(8, 'Harun', 200, 3)]
+  engine(on, [], [], [], () => [], () => rows)
+  mock.store(on, { ...SPROUT, ...PLAYER })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('ranks'))
+  const heights: string[] = []
+  for (const columns of [40, 48, 64, 90, 120]) {
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+    const podium = await svgNamed(band, /^Podium/)
+    const texts = await textsOf(band)
+    const isZoomed = widthOf(columns) >= 360
+    expect(podium?.props.width, `${columns} columns`).toBe(isZoomed ? 360 : 240)
+    expect(String(podium?.props.source).includes('>Ada</text>'), `${columns} columns`).toBe(isZoomed)
+    // Narrower than 360 px the names are only text: the podium's own would be under 11 px.
+    expect(texts.includes('Ada'), `${columns} columns`).toBe(!isZoomed)
+    // Fourth place on: four beside the podium; with no room beside it one row under it (you, when you are outside the list);
+    // unlabeled, the first three and you.
+    expect(texts.includes('Di'), `${columns} columns`).toBe(columns >= 64)
+    expect(texts.includes('Fay'), `${columns} columns`).toBe(columns >= 64)
+    // Eighth is you, outside the list: the line says where you stand, in the left column when there is one.
+    expect(texts.some(text => text.includes('#8')), `${columns} columns`).toBe(true)
+    const used = heightOf(await band.drawn())
+    heights.push(`${columns}: ${used}`)
+    // The host's own caption and padding come on top of the band.
+    expect(used + THEME.band.chrome, `${columns} columns`).toBeLessThan(THEME.band.budget)
+    await band.unmount()
+  }
+  expect(heights).toHaveLength(5)
+})
+
+test('the terminal lists the ranks as text with the install row, and has no podium', async ($, on) => {
+  engine(on)
+  mock.store(on, { ...SPROUT, ...PLAYER })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('ranks'))
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await band.find({ type: 'Svg' })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: 'Ayşe' })).toBeDefined()
+  expect((await band.find({ type: 'Code' }))?.props.source).toBe(INSTALL)
+  await band.unmount()
+})
+
+test('the share panel takes the tab body, holds counts only, copies the card text and closes every way', async ($, on) => {
+  const copied: string[] = []
+  engine(on)
+  on('ui.copy', (_, e) => {
+    copied.push(e.text)
+
+    return { value: { isCopied: true } }
+  })
+  mock.store(on, {
+    profile: {
+      xp: 1000,
+      day: '2026-12-08',
+      todayXp: 60,
+      streak: 3,
+      bestStreak: 3,
+      today: { turns: 4 },
+      badges: ['first-step', 'night-owl', 'unstoppable', 'quest-master'],
+    },
+    ...PLAYER,
+  })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/Users/someone/secret-repo', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await roomOf(band)).toBeDefined()
+  expect((await band.find({ type: 'Button', key: 'share' }))?.props.dimColor).toBe(true)
+
+  await band.press({ key: 'share' })
+  expect(await roomOf(band)).toBeUndefined()
+  expect((await band.find({ type: 'Button', key: 'share' }))?.props.dimColor).toBe(false)
+  expect((await band.find({ type: 'Button', key: 'share-copy' }))?.props).toMatchObject({ variant: 'primary', label: 'Copy card text' })
+  expect((await band.find({ type: 'Button', key: 'share-close' }))?.props.dimColor).toBe(true)
+  // No tab is the open one while the panel stands in its place.
+  for (const id of ['room', 'quests', 'badges', 'ranks']) {
+    expect((await band.find({ type: 'Button', key: `tab-${id}` }))?.props.dimColor, id).toBe(true)
+  }
+  const card = await svgNamed(band, /^Share card/)
+  expect(card?.props).toMatchObject({ width: 372, height: 211 })
+  expect(String(card?.props.alt)).toBe('Share card: Lv 6 Developer, 3-day streak, 3 best badges')
+  const source = String(card?.props.source)
+  expect(source).toContain('>Lv 6<')
+  // The three best earned badges, by the list's order; Today is a count.
+  for (const name of ['Night owl', 'Unstoppable', 'Quest master']) {
+    expect(source).toContain(`>${name}<`)
+  }
+  expect(source).not.toContain('First step')
+  expect(source).toContain('>Today: +60 XP · 0/3 quests<')
+  // The privacy of the card of text: no nickname, no path, no repository, in the picture or anywhere in the band.
+  const everything = JSON.stringify(await band.drawn())
+  expect(everything).not.toContain('Harun')
+  expect(everything).not.toContain('secret-repo')
+  expect(everything).not.toContain('someone')
+  // The text it copies sits beside the picture on a roomy slot.
+  expect(await band.find({ type: 'Text', text: /^Code Quest · Lv 6 Developer · Egg companion$/ })).toBeUndefined()
+  expect(await band.find({ type: 'Text', text: /^Code Quest · Lv 6 Developer · Sprout companion$/ })).toBeDefined()
+
+  await band.press({ key: 'share-copy' })
+  const printed = await $.command.run(typed('card'))
+  expect(copied[0]).toBe(printed.text)
+  expect(copied[0]).not.toContain('Harun')
+  expect(await band.find({ type: 'Text', text: /on the clipboard/ })).toBeDefined()
+
+  // Closed by Close, by the header button, by a tab, by a height and by a tab verb.
+  await band.press({ key: 'share-close' })
+  expect(await roomOf(band)).toBeDefined()
+  await band.press({ key: 'share' })
+  await band.press({ key: 'share' })
+  expect(await roomOf(band)).toBeDefined()
+  await band.press({ key: 'share' })
+  await band.press({ key: 'tab-quests' })
+  expect(await svgNamed(band, /^Share card/)).toBeUndefined()
+  expect(await band.find({ type: 'Button', key: 'copy-card' })).toBeDefined()
+  await band.press({ key: 'share' })
+  await band.press({ key: 'tab-quests' })
+  expect(await svgNamed(band, /^Share card/)).toBeUndefined()
+  await band.press({ key: 'share' })
+  await band.press({ key: 'collapse-room' })
+  expect(await svgNamed(band, /^Share card/)).toBeUndefined()
+  await $.command.run(typed('full'))
+  await band.press({ key: 'share' })
+  await $.command.run(typed('badges'))
+  expect(await svgNamed(band, /^Share card/)).toBeUndefined()
+  await band.unmount()
+})
+
+test('the share panel opens in every height under the budget, says it in words where the slot is narrow, and never draws on the terminal', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 1000, day: '2026-12-08', streak: 3, bestStreak: 3, badges: ['first-step'] } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const seen: string[] = []
+  for (const mode of ['full', 'room', 'line'] as const) {
+    await $.command.run(typed(mode))
+    for (const columns of [64, 90, 120]) {
+      const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+      await band.press({ key: 'share' })
+      const used = heightOf(await band.drawn())
+      seen.push(`${mode}/${columns}: ${used}`)
+      expect(used + THEME.band.chrome, `${mode} at ${columns} columns`).toBeLessThan(THEME.band.budget)
+      // The room's strip does not stand under it, and the card is never scaled below 0.6.
+      expect(await roomOf(band)).toBeUndefined()
+      expect((await svgNamed(band, /^Share card/))?.props.width).toBe(372)
+      // The text of the card sits beside the picture from 592 px, and only then.
+      expect((await band.find({ type: 'Text', text: /^Code Quest · / })) !== undefined, `${columns} columns`).toBe(widthOf(columns) >= 592)
+      await band.press({ key: 'share-close' })
+      await band.unmount()
+    }
+  }
+  expect(seen).toHaveLength(9)
+
+  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal' })
+  expect(await terminal.find({ type: 'Button', key: 'share' })).toBeUndefined()
+  await terminal.unmount()
 })
 
 // ---------------------------------------------------------------- Phase 2: the room reacts

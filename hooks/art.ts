@@ -15,7 +15,8 @@ export const THEME = {
     dangerText: '#E5675A', // the words beside the "!"
     white: '#FFFFFF',
     muted: '#9A9A9A', // secondary text on the host card
-    faint: '#6B6675', // locked art, ghost seats
+    faintText: '#8E8A99', // locked names and goals, an open seat: the only faint colour that may carry text
+    faint: '#6B6675', // locked art, ghost seats, a missing keepsake's silhouette: never text
     line: '#3C3C3C', // card borders
     track: '#3A3A3D', // empty part of a bar
     chipBg: '#2F2F31', // Text backgroundColor, neutral pill
@@ -32,10 +33,20 @@ export const THEME = {
   swatch: { ink: '#4A5068', forest: '#3F7A5A', plum: '#7A4F8C', cocoa: '#8A6244', navy: '#3F6FA8' },
   ctx: { warnAt: 70, dangerAt: 90 }, // percent of the context window
   room: { height: 144 },
-  band: { budget: 300, row: 18 }, // px a band may take before the panel scrolls, and one text row
+  // px a band may take before the panel scrolls, one text row, and what the host adds around it (the caption row and padding).
+  band: { budget: 300, row: 18, chrome: 28 },
+  // One cell across, as the host lays out a 13 px band: the slot's width in px is `bodyColumns` times this.
+  px: { cell: 7.5 },
+  // The badge wall: a medal row is 42 px of hexagon and 4 of air; a cell needs `cell` px so the longest name
+  // (13 px bold) and goal (11 px) are never cut; the wall has 2 to 5 columns.
+  badgeWall: { row: 46, cell: 156, minColumns: 2, maxColumns: 5 },
+  // The podium is drawn in a 240 x 100 box and shown at `zoom` times that when the slot holds it, so its text stays 11 px or more.
+  podium: { width: 240, height: 100, zoom: 1.5 },
+  // The share card is drawn in 600 x 340 and shown at `scale`; its text is 19 units or more, so at 0.6 and up it stays 11 px or more.
+  share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.15.1'
+export const VERSION = '0.16.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -327,36 +338,54 @@ export const findArt = (id: Find) => {
   }
 }
 
-// The collection under the badge wall: every find in the catalogue, the ones not found yet as a
-// question mark in their place, so the shelf of the book stays where it is.
-export const findsSvg = (found: readonly string[]) => {
-  const width = FINDS.length * 56
-  const cells = FINDS.map((find, i) => {
-    const cx = i * 56 + 28
-    if (!found.includes(find.id)) {
-      return (
-        `<circle cx="${cx}" cy="18" r="12" fill="none" stroke="#4A4553" stroke-width="1.2" stroke-dasharray="3 3"/>` +
-        `<text x="${cx}" y="22.5" text-anchor="middle" font-family="system-ui,sans-serif" font-size="12" font-weight="800" fill="#6B6675">?</text>`
-      )
-    }
+// A keepsake not found yet is its own shape in one flat colour: a silhouette says what is missing without a "?".
+// Colours are swapped in the art itself (no filter, which a host may strip), and an overlay's opacity goes with them.
+const silhouetteOf = (art: string) =>
+  art
+    .replace(/(fill|stroke)="#[0-9A-Fa-f]{3,8}"/g, `$1="${THEME.color.faint}"`)
+    .replace(/ opacity="[^"]*"/g, '')
 
+const RARITY_LABEL: Record<Rarity, string> = { common: 'Common', rare: 'Rare', legendary: 'Legendary' }
+
+// The keepsake shelf. Compact is one 46 px strip (6 px of air above ten 28 px keepsakes) for under the badge wall;
+// named is two rows of five with each name, or for a keepsake not found yet its rarity, for the Relics filter.
+export const relicsSvg = (found: readonly string[], width: number, isNamed = false) => {
+  const perRow = isNamed ? 5 : FINDS.length
+  const step = width / perRow
+  const rowH = isNamed ? 70 : 46
+  const rows = Math.ceil(FINDS.length / perRow)
+  const cells = FINDS.map((find, i) => {
+    const cx = step * (i % perRow) + step / 2
+    const top = Math.floor(i / perRow) * rowH
+    const isFound = found.includes(find.id)
+    const art = `<g transform="translate(${cx - 14} ${top + 12}) scale(1.4)">${isFound ? findArt(find.id) : silhouetteOf(findArt(find.id))}</g>`
+    const glow = isFound
+      ? `<circle cx="${cx}" cy="${top + 26}" r="${Math.min(19, step / 2 - 1).toFixed(1)}" fill="${RARITY_COLOR[find.rarity]}" opacity=".16"/>`
+      : ''
+    if (!isNamed) {
+      return glow + art
+    }
     // A long name breaks at its middle space, so it stays inside its cell.
-    const words = find.name.split(' ')
+    const label = isFound ? find.name : RARITY_LABEL[find.rarity]
+    const words = label.split(' ')
     const half = Math.ceil(words.length / 2)
-    const lines = find.name.length > 11 ? [words.slice(0, half).join(' '), words.slice(half).join(' ')] : [find.name]
+    const lines = label.length > 11 ? [words.slice(0, half).join(' '), words.slice(half).join(' ')] : [label]
+    const fill = isFound ? RARITY_COLOR[find.rarity] : THEME.color.faintText
 
     return (
-      `<g transform="translate(${cx - 14} 4) scale(1.4)">${findArt(find.id)}</g>` +
-      `<text text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.5" font-weight="600" fill="${RARITY_COLOR[find.rarity]}">` +
-      lines.map((line, j) => `<tspan x="${cx}" y="${44 + j * 9.5}">${line}</tspan>`).join('') +
+      glow +
+      art +
+      `<text text-anchor="middle" font-family="system-ui,sans-serif" font-size="11" font-weight="600" fill="${fill}">` +
+      lines.map((line, j) => `<tspan x="${cx}" y="${top + 54 + j * 12.5}">${escapeXml(line)}</tspan>`).join('') +
       '</text>'
     )
   }).join('')
+  const height = rows * rowH
 
   return {
-    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} 60" width="${width}" height="60">${cells}</svg>`,
+    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${cells}</svg>`,
     width,
-    height: 60,
+    height,
   }
 }
 
@@ -1633,52 +1662,83 @@ export const nookSvg = (n: Nook) => {
 
 // ---------------------------------------------------------------- the podium
 
-export type Podium = { name: string; level: number; xp: number; isMe: boolean }
+/** `tint` is the scarf: each player gets one, so three companions of the same stage still tell apart. */
+export type Podium = { name: string; level: number; xp: number; isMe: boolean; tint?: string }
 
 // Names come from other players: drawn as text, never as markup.
 const escapeXml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const cut = (text: string, most: number) => (text.length > most ? `${text.slice(0, most - 1)}…` : text)
 
-// Second, first, third from the left; the first step is tallest. An empty step waits with a dim mark.
+// Scarf colours for the players who are not you; you wear the accent.
+export const PODIUM_TINTS = ['#6FB7E8', '#7BC47F', '#C58AE0'] as const
+
+// The outline of an open seat, a touch lighter than `faint` so a dashed line of 1.6 units still reads.
+const GHOST = '#7A7589'
+
+// Second, first, third from the left; the first step is tallest.
 const STEPS = [
-  { place: 2, cx: 52, top: 70, top2: '#D9DEE8', face: '#9AA3B5', ink: '#2E3442' },
-  { place: 1, cx: 120, top: 60, top2: THEME.color.gold[0], face: '#E8A23A', ink: '#3B1D05' },
-  { place: 3, cx: 188, top: 78, top2: '#F0B48A', face: '#B86E3E', ink: '#3A1A08' },
+  { place: 2, cx: 52, top: 70, top2: '#D9DEE8', face: '#9AA3B5' },
+  { place: 1, cx: 120, top: 60, top2: THEME.color.gold[0], face: '#E8A23A' },
+  { place: 3, cx: 188, top: 78, top2: '#F0B48A', face: '#B86E3E' },
 ] as const
 const PODIUM_FOOT = 98
 const PODIUM_SCALE = 0.5
 
-export const podiumSvg = (top: readonly Podium[]) => {
+// The labels are 8 to 9 units, so they are drawn only when the podium is shown at its zoom: at 1x they would be
+// under 11 px, and the caller lists the same names and XP as text instead.
+export const podiumSvg = (top: readonly Podium[], isLabeled = true) => {
   const steps = STEPS.map(step => {
     const who = top[step.place - 1]
     const block =
-      `<rect x="${step.cx - 32}" y="${step.top}" width="64" height="${PODIUM_FOOT - step.top}" rx="3" fill="${step.face}"/>` +
-      `<rect x="${step.cx - 32}" y="${step.top}" width="64" height="4" rx="2" fill="${step.top2}"/>` +
+      `<defs><linearGradient id="pg${step.place}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${step.top2}"/>` +
+      `<stop offset="1" stop-color="${step.face}"/></linearGradient></defs>` +
+      `<rect x="${step.cx - 32}" y="${step.top}" width="64" height="${PODIUM_FOOT - step.top}" rx="3" fill="url(#pg${step.place})" opacity=".7"/>` +
+      `<rect x="${step.cx - 32}" y="${step.top}" width="64" height="2" rx="1" fill="${step.top2}" opacity=".9"/>` +
       `<text x="${step.cx}" y="${(step.top + PODIUM_FOOT) / 2 + 5}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="13" ` +
-      `font-weight="800" fill="${step.ink}" opacity=".75">${step.place}</text>`
+      `font-weight="800" fill="#FFFFFF" opacity=".55">${step.place}</text>`
+    const place = `translate(${step.cx - 32 * PODIUM_SCALE} ${step.top - 55.5 * PODIUM_SCALE}) scale(${PODIUM_SCALE})`
     if (who === undefined) {
-      return block + `<circle cx="${step.cx}" cy="${step.top - 12}" r="9" fill="none" stroke="#4A4458" stroke-dasharray="3 3"/>`
+      // An open seat is a faint dashed outline of a companion, not a filled one: it waits, it is not unfinished.
+      const ghost = bodyOf(EGG)
+        .split(EGG.line)
+        .join(GHOST)
+        .replace(/url\(#mb\)/g, 'none')
+        .replace(/fill="#FF8FA3"/g, 'fill="none"')
+        .replace(/ opacity="[^"]*"/g, '')
+
+      return (
+        block +
+        `<ellipse cx="${step.cx}" cy="${step.top}" rx="12" ry="1.6" fill="#000" opacity=".2"/>` +
+        `<g transform="${place}" style="stroke-dasharray:3 2.4">${ghost}</g>` +
+        (isLabeled
+          ? `<text x="${step.cx}" y="${step.top - 31}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8" font-weight="600" ` +
+            `fill="${THEME.color.faintText}">Open seat</text>`
+          : '')
+      )
     }
     const stage = stageOf(who.level)
     const id = `pb${step.place}`
+    const wearHalf = (WEAR[stage.name] ?? [25, 15.1])[1]
     const companion =
       `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${stage.light}"/>` +
       `<stop offset="1" stop-color="${stage.body}"/></linearGradient></defs>` +
       `<ellipse cx="${step.cx}" cy="${step.top}" rx="12" ry="1.6" fill="#000" opacity=".25"/>` +
-      `<g transform="translate(${step.cx - 32 * PODIUM_SCALE} ${step.top - 55.5 * PODIUM_SCALE}) scale(${PODIUM_SCALE})">` +
-      `<g class="b" style="animation-delay:-${step.place * 1.3}s">${bodyOf(stage).replace(/url\(#mb\)/g, `url(#${id})`)}${faceArt('idle')}</g></g>`
-    const label =
-      `<text x="${step.cx}" y="${step.top - 31}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="8.5" ` +
-      `font-weight="${who.isMe ? 800 : 600}" fill="${who.isMe ? THEME.color.accent : '#E8E2D6'}">${escapeXml(cut(who.name, 12))}</text>` +
-      `<text x="${step.cx}" y="${step.top - 41}" text-anchor="middle" font-family="system-ui,sans-serif" ` +
-      `font-size="7.5" font-weight="600" fill="#9A93A8">${who.xp} XP · Lv ${who.level}</text>`
+      `<g transform="${place}"><g class="b" style="animation-delay:-${step.place * 1.3}s">${bodyOf(stage).replace(/url\(#mb\)/g, `url(#${id})`)}${faceArt('idle')}` +
+      `${scarfArt(wearHalf).replace(/#C8453B|#B83C33/g, who.tint ?? '#C8453B')}</g></g>`
+    const label = isLabeled
+      ? `<text x="${step.cx}" y="${step.top - 31}" text-anchor="middle" font-family="system-ui,sans-serif" font-size="9" ` +
+        `font-weight="${who.isMe ? 800 : 600}" fill="${who.isMe ? THEME.color.amber : '#E8E2D6'}">${escapeXml(cut(who.name, 12))}</text>` +
+        `<text x="${step.cx}" y="${step.top - 41}" text-anchor="middle" font-family="system-ui,sans-serif" ` +
+        `font-size="8" font-weight="600" fill="#A8A2B6">${who.xp} XP · Lv ${who.level}</text>`
+      : ''
 
     return block + companion + label
   }).join('')
 
   return (
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 100" width="240" height="100">' +
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${THEME.podium.width} ${THEME.podium.height}" ` +
+    `width="${THEME.podium.width}" height="${THEME.podium.height}">` +
     '<style>.b{transform-box:fill-box;transform-origin:50% 100%;animation:bob 4.2s ease-in-out infinite}' +
     '.leaf{transform-box:fill-box;transform-origin:50% 100%}' +
     '@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}' +
@@ -1686,6 +1746,214 @@ export const podiumSvg = (top: readonly Podium[]) => {
     '</style>' +
     `<rect x="14" y="${PODIUM_FOOT}" width="212" height="1.5" rx=".75" fill="#3A3446"/>` +
     steps +
+    '</svg>'
+  )
+}
+
+// ---------------------------------------------------------------- the badge wall
+
+export type WallItem = {
+  id: string
+  name: string
+  /** The goal on one line, so no hint is cut mid-word. */
+  short: string
+  kind: 'earned' | 'progress' | 'locked'
+  /** How far along a counted badge is, as have and need. */
+  progress: readonly [number, number] | null
+}
+
+const FLAME =
+  '<path d="M0-9.5C.6-5 6-3.6 6 2.4A6 6 0 0 1-6 2.4C-6-.8-4-2.4-3.4-5.4C-2-4.2-1.2-3-1.2-1C1-3.2 1.2-6.6 0-9.5Z" fill="currentColor"/>'
+
+// Each badge's own mark, drawn in a 24-unit box around the origin in one colour (`currentColor`). Digits and one
+// letter are text, which every font has; the rest are paths, so a medal never depends on which symbols a font carries.
+const GLYPHS: Record<string, string> = {
+  'first-step': '<text y="6.2" text-anchor="middle" font-family="system-ui,sans-serif" font-size="17" font-weight="800" fill="currentColor">1</text>',
+  'green-light': '<path d="M-7.5 .5L-2.5 5.5L7.5-5.5" fill="none" stroke="currentColor" stroke-width="2.6"/>',
+  'red-to-green':
+    '<path d="M6.6-2.6A7 7 0 1 0 7 2" fill="none" stroke="currentColor" stroke-width="2.2"/>' +
+    '<path d="M7.8-8.2L6.8-2.2L.9-3.4" fill="none" stroke="currentColor" stroke-width="2.2"/>',
+  'first-commit':
+    '<circle r="3.8" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M-9 0H-3.8M3.8 0H9" stroke="currentColor" stroke-width="2.2"/>',
+  'first-pr': '<path d="M0 8V-7M-5.5-1.5L0-7L5.5-1.5" fill="none" stroke="currentColor" stroke-width="2.4"/>',
+  'flow-25':
+    '<path d="M-8-2.6q2-3.2 4 0t4 0t4 0t4 0M-8 3.6q2-3.2 4 0t4 0t4 0t4 0" fill="none" stroke="currentColor" stroke-width="2.2"/>',
+  'refactor-storm': '<path d="M-7 7.5L-6.2 3L3-6.2L6.2-3L-3 6.2Z" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>',
+  'night-owl': '<path d="M2-8.5A8.5 8.5 0 1 0 8.5 4.5A7 7 0 0 1 2-8.5Z" fill="currentColor"/>',
+  'streak-5': FLAME,
+  'streak-10': `<g transform="translate(-4.4 1) scale(.78)">${FLAME}</g><g transform="translate(4.6 -1) scale(.78)">${FLAME}</g>`,
+  unstoppable:
+    '<path d="M0 0C-2.6-5-8.6-5-8.6 0C-8.6 5-2.6 5 0 0C2.6-5 8.6-5 8.6 0C8.6 5 2.6 5 0 0Z" fill="none" stroke="currentColor" stroke-width="2.4"/>',
+  'test-pilot':
+    '<path d="M-2.6-8H2.6M-1.6-8V-2L-7 6.2Q-8 8.5-5.6 8.5H5.6Q8 8.5 7 6.2L1.6-2V-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>' +
+    '<path d="M-4.6 3H4.6" stroke="currentColor" stroke-width="2"/>',
+  shipper: '<path d="M-5 9V-8.5" stroke="currentColor" stroke-width="2.2"/><path d="M-5-8H7L3.6-3.4L7 1.2H-5Z" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>',
+  centurion: '<text y="6" text-anchor="middle" font-family="system-ui,sans-serif" font-size="17" font-weight="800" fill="currentColor">C</text>',
+  'quest-master': `<path d="${fivePointStar(0, 0.6, 9.6)}" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"/>`,
+}
+
+function fivePointStar(cx: number, cy: number, r: number) {
+  const point = (i: number) => {
+    const angle = (Math.PI / 5) * i - Math.PI / 2
+    const radius = i % 2 === 0 ? r : r * 0.42
+
+    return `${(cx + radius * Math.cos(angle)).toFixed(2)} ${(cy + radius * Math.sin(angle)).toFixed(2)}`
+  }
+
+  return `M${Array.from({ length: 10 }, (_, i) => point(i)).join('L')}Z`
+}
+
+const glyphOf = (id: string, ink: string, x: number, y: number, scale = 1) =>
+  `<g transform="translate(${x} ${y}) scale(${scale})" color="${ink}">${GLYPHS[id] ?? '<circle r="3" fill="currentColor"/>'}</g>`
+
+const hexPath = (cx: number, cy: number, r: number) =>
+  `M${cx.toFixed(1)} ${(cy - r).toFixed(1)}` +
+  [1, 2, 3, 4, 5]
+    .map(i => `L${(cx + r * Math.sin((i * Math.PI) / 3)).toFixed(1)} ${(cy - r * Math.cos((i * Math.PI) / 3)).toFixed(1)}`)
+    .join('') +
+  'Z'
+
+const svgText = (x: number, y: number, size: number, weight: number, fill: string, body: string, anchor = 'start') =>
+  `<text x="${x}" y="${y}" text-anchor="${anchor}" font-family="system-ui,sans-serif" font-size="${size}" font-weight="${weight}" fill="${fill}">${escapeXml(body)}</text>`
+
+// The ink of a glyph on a gold face.
+const GLYPH_INK = '#5A2F06'
+
+// A gold hexagon with its mark: what you have earned.
+const earnedMedal = (id: string, cx: number, cy: number, r: number, gradient: string) =>
+  `<ellipse cx="${cx}" cy="${cy + r}" rx="${r * 0.67}" ry="2" fill="#000" opacity=".28"/>` +
+  `<path d="${hexPath(cx, cy, r)}" fill="url(#${gradient})" stroke="${THEME.color.goldEdge}" stroke-width="1.6" stroke-linejoin="round"/>` +
+  `<path d="${hexPath(cx, cy, r * 0.79)}" fill="none" stroke="#FFF1C2" stroke-width="1" opacity=".75" stroke-linejoin="round"/>` +
+  `<path d="M${cx - r * 0.71} ${cy - r * 0.19}L${cx - r * 0.19} ${cy - r * 0.81}" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity=".35"/>` +
+  glyphOf(id, GLYPH_INK, cx, cy, r / 21)
+
+const GOLD_ID = 'wallGold'
+const goldDefs = (id: string) =>
+  `<defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${THEME.color.gold[0]}"/>` +
+  `<stop offset="1" stop-color="${THEME.color.gold[1]}"/></linearGradient></defs>`
+
+/** How many columns of medals the slot holds: each cell needs room for the longest name and goal at full size. */
+export const wallColumns = (slotPx: number) =>
+  Math.max(THEME.badgeWall.minColumns, Math.min(THEME.badgeWall.maxColumns, Math.floor(slotPx / THEME.badgeWall.cell)))
+
+/**
+ * The badge wall as real medals: a gold hexagon for what is earned, a dim face inside a progress ring for what is
+ * closing in, an embossed lock for the rest. Static and complete the moment it is drawn. When `hidden` is above 0 the
+ * last cell is a "more" chip standing for the ones that did not fit under the band's height.
+ */
+export const badgeWallSvg = (items: readonly WallItem[], width: number, columns: number, hidden = 0) => {
+  const rowH = THEME.badgeWall.row
+  const cellW = width / columns
+  const cells = items.length + (hidden > 0 ? 1 : 0)
+  const rows = Math.max(1, Math.ceil(cells / columns))
+  const arc = 2 * Math.PI * 21
+  const body = items
+    .map((item, i) => {
+      const cx = (i % columns) * cellW + 28
+      const cy = Math.floor(i / columns) * rowH + rowH / 2
+      const tx = cx + 30
+      if (item.kind === 'earned') {
+        return (
+          earnedMedal(item.id, cx, cy, 21, GOLD_ID) + svgText(tx, cy - 2, 13, 700, '#F2C15C', item.name) + svgText(tx, cy + 13, 11, 500, '#BFA05C', item.short)
+        )
+      }
+      if (item.kind === 'progress' && item.progress !== null) {
+        const [have, need] = item.progress
+        const share = Math.min(1, have / need)
+
+        return (
+          `<circle cx="${cx}" cy="${cy}" r="21" fill="none" stroke="#3A3A3D" stroke-width="3"/>` +
+          `<circle cx="${cx}" cy="${cy}" r="21" fill="none" stroke="#E09F4B" stroke-width="3" stroke-linecap="round" ` +
+          `stroke-dasharray="${(arc * share).toFixed(1)} ${arc.toFixed(1)}" transform="rotate(-90 ${cx} ${cy})"/>` +
+          `<path d="${hexPath(cx, cy, 15)}" fill="#24222C" stroke="#55515F" stroke-width="1.4" stroke-linejoin="round"/>` +
+          glyphOf(item.id, '#A29DAE', cx, cy, 0.72) +
+          svgText(tx, cy - 2, 13, 700, '#C9C5D2', item.name) +
+          svgText(tx, cy + 13, 11, 500, '#B58A4A', `${Math.min(have, need)}/${need}`)
+        )
+      }
+
+      return (
+        `<path d="${hexPath(cx, cy, 19)}" fill="#24222C" stroke="#55515F" stroke-width="1.5" stroke-linejoin="round"/>` +
+        `<path d="${hexPath(cx, cy, 19)}" fill="none" stroke="#33303C" stroke-width="1" transform="translate(0 1.2)" stroke-linejoin="round"/>` +
+        `<rect x="${cx - 5}" y="${cy - 1}" width="10" height="8" rx="1.6" fill="#6A6575"/>` +
+        `<path d="M${cx - 3} ${cy - 1}v-2.6a3 3 0 0 1 6 0v2.6" fill="none" stroke="#6A6575" stroke-width="1.6"/>` +
+        svgText(tx, cy - 2, 13, 600, THEME.color.faintText, item.name) +
+        svgText(tx, cy + 13, 11, 500, THEME.color.faintText, item.short)
+      )
+    })
+    .join('')
+  const more =
+    hidden > 0
+      ? (() => {
+          const cx = (items.length % columns) * cellW + 28
+          const cy = Math.floor(items.length / columns) * rowH + rowH / 2
+
+          return (
+            `<path d="${hexPath(cx, cy, 19)}" fill="none" stroke="#55515F" stroke-width="1.5" stroke-dasharray="4 3" stroke-linejoin="round"/>` +
+            svgText(cx, cy + 4.5, 13, 800, THEME.color.faintText, `+${hidden}`, 'middle') +
+            svgText(cx + 30, cy - 2, 13, 600, THEME.color.faintText, 'more') +
+            svgText(cx + 30, cy + 13, 11, 500, THEME.color.faintText, 'use a filter above')
+          )
+        })()
+      : ''
+  const height = rows * rowH
+
+  return {
+    source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${goldDefs(GOLD_ID)}${body}${more}</svg>`,
+    width,
+    height,
+  }
+}
+
+// ---------------------------------------------------------------- the share card
+
+export type ShareCard = {
+  level: number
+  title: string
+  /** How many days in a row; the streak line is left out at 0. */
+  streak: number
+  /** The best badges earned, three at most. */
+  medals: readonly { id: string; name: string }[]
+  /** One line under the medals. */
+  caption: string
+}
+
+// A picture of today to post, drawn from counts only: there is no nickname, no path and no repository in it, as in
+// the card of text. Its text is 19 units or more, so the host's scaling down to 0.6 keeps it at 11 px.
+export const shareCardSvg = (card: ShareCard) => {
+  const stage = stageOf(card.level)
+  const { width, height } = THEME.share
+  const medals = card.medals.slice(0, 3)
+  const spread = width / Math.max(medals.length, 1)
+  const medalRow =
+    medals.length === 0
+      ? svgText(width / 2, 256, 21, 600, THEME.color.faintText, 'Earn a first badge to show it here', 'middle')
+      : medals
+          .map((medal, i) => {
+            const cx = spread * i + spread / 2
+
+            return earnedMedal(medal.id, cx, 250, 24, GOLD_ID) + svgText(cx, 298, 20, 700, '#F2C15C', cut(medal.name, 16), 'middle')
+          })
+          .join('')
+
+  return (
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">` +
+    goldDefs(GOLD_ID) +
+    `<defs><linearGradient id="shareBody" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${stage.light}"/>` +
+    `<stop offset="1" stop-color="${stage.body}"/></linearGradient>` +
+    '<radialGradient id="sharePlate" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#34343C"/><stop offset="1" stop-color="#1D1D21"/></radialGradient></defs>' +
+    `<rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="18" fill="#1D1D21" stroke="${THEME.color.line}"/>` +
+    '<circle cx="136" cy="112" r="96" fill="url(#sharePlate)"/>' +
+    `<g transform="translate(${136 - 32 * 2.5} ${112 - 32 * 2.5 + 6}) scale(2.5)">${bodyOf(stage).replace(/url\(#mb\)/g, 'url(#shareBody)')}${faceArt('cheer')}</g>` +
+    svgText(268, 50, 22, 700, THEME.color.muted, 'Code Quest') +
+    svgText(266, 126, 76, 800, THEME.color.accent, `Lv ${card.level}`) +
+    svgText(268, 164, 26, 600, '#E8E2D6', `${card.title} · ${stage.name}`) +
+    (card.streak > 0
+      ? glyphOf('streak-5', THEME.color.amber, 281, 192, 1.1) + svgText(298, 200, 23, 700, THEME.color.amber, `${card.streak}-day streak`)
+      : '') +
+    `<rect x="24" y="222" width="${width - 48}" height="1" fill="${THEME.color.line}"/>` +
+    medalRow +
+    svgText(width / 2, 330, 20, 500, THEME.color.muted, card.caption, 'middle') +
     '</svg>'
   )
 }

@@ -53,7 +53,11 @@ what the new one saved.
   `/quest quests`, `badges` and `ranks` open that tab in Full for the session, and the height you chose comes back
   next time. The terminal has no picture: it follows the same three heights with text.
   The ranks panel stands this week's (or all time's) first three on a podium with their companions, and lists the
-  next places beside it.
+  next places beside it. Until friends join, the empty places are dashed open seats, and an install row with a Copy
+  button holds the command to pass on. On a narrow band the podium drops its labels and the names run as a list.
+- **Share card.** The ↗ button in the header (64 columns and wider) opens a picture of your level, streak and best badges in place of the
+  tab. Copy card text puts the same few lines on the clipboard, and Close (or ↗ again, or any tab) puts the tab back.
+  It carries counts only: no name, path or repository.
 - **Context pill.** Off by default. `/quest ctx` shows how full the context window is as `ctx 24%` in the header on a
   wide band (100 columns or more), amber from 70% and red from 90%. It reads a figure Claude Code already has and
   costs no model tokens.
@@ -104,10 +108,13 @@ what the new one saved.
   rest days for the next one.
 - **Today's card.** "Copy today's card" in the quests panel, or `/quest card`, gives you a few lines to paste into a
   chat: level, streak, badges, today's XP and counts, and the sky. It holds no nickname, file or repository name.
-- **Badges.** Fifteen of them, from your first green test to a ten-day streak. The wall shows the ones you earned
-  and the three you are closest to, each with a ring and a count of how far along you are, or what earns it.
+- **Badges.** Fifteen of them, from your first green test to a ten-day streak. The wall draws each as a hexagon
+  medal: gold once earned, a ring and a count of how far along you are while it is in progress, a lock when it is
+  not started. Four filters sit above it: All, Unlocked, In progress and Relics. Relics is the keepsake shelf and the
+  sky book, with unfound keepsakes as silhouettes and their rarity named. A narrow band shows fewer medals per row
+  and ends with a "+N more" chip for the ones that do not fit.
 
-  ![The badge wall: three earned medals, three in progress and nine more to go](docs/badges.png)
+  ![The badge wall: earned medals, rings for the ones in progress and locked hexagons for the rest](docs/badges.png)
 - **Daily chest.** Open it once a day for a handful of bonus XP. After your next prompt it folds into one line.
 - **Keepsakes.** The chest may also hold a keepsake, and your first one always does. There are ten to collect, from
   a rubber duck to a dragon egg, in three rarities: common, rare and legendary. The newest ones stand on the shelf in

@@ -62,6 +62,9 @@ export type Look = 'picture' | 'summary'
 /** What the agent is at, from its tool calls: an edit tool is coding, a test command is testing; a turn's end clears it. */
 export type AgentWork = 'idle' | 'coding' | 'testing'
 
+/** Which badges the Badges tab shows: every one, the earned, the ones with a count under way, or the keepsakes. */
+export type BadgeFilter = 'all' | 'unlocked' | 'progress' | 'relics'
+
 export type Period = 'week' | 'all'
 
 export type BoardRow = { rank: number; name: string; level: number; xp: number; streak: number; badges: number }
@@ -90,6 +93,10 @@ declare module 'claude-code' {
       isCalm: boolean
       /** The Room tab's part and choice rows are open, for this session only. */
       isCustomizing: boolean
+      /** The Badges tab's filter, for this session only. */
+      badgeFilter: BadgeFilter
+      /** The share panel replaces the tab body, for this session only. */
+      isSharing: boolean
       agentWork: AgentWork
       /** When the last answered turn ended, in `$.clock.now()`'s milliseconds; 0 before one has. */
       doneAt: number
