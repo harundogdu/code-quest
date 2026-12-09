@@ -95,16 +95,21 @@ what the new one saved.
   ![Four rooms with a comet, the northern lights, a rainbow and the Geminids](docs/sky.png)
 - **The companion.**
   - It starts as an Egg and grows into a Sprout at Lv 5, a Bot at Lv 12, a Drake at Lv 21 and a Legend at Lv 30.
+  - Three more species unlock in Customize under Companion: a fox at Lv 5 (Kit, Fox, Kitsune, Ninetail), a ghost at
+    Lv 10 (Wisp, Ghost, Phantom, Spectre) and a robot at Lv 15 (Chip, Robo, Mech, Titan). They grow at the same
+    levels as the classic one, and every species shares the Egg.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - In the Full band, Customize sits at the end of the tab row while the Room tab is open. It opens the parts (wall,
-    desk, computer, light, drink, plant and pet), the choices for the open part (the worn one has a check, a locked
+  - In the Full band, Customize sits at the end of the tab row while the Room tab is open. It opens the parts (companion,
+    wall, desk, computer, light, drink, plant, pet and view), the choices for the open part (the worn one has a check, a locked
     one shows the level it opens at) and the Copy room code and Visit a friend buttons. The button reads Done while
     it is open, and it folds again at the start of the next session.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
+  - The View part changes the landscape in the window: hills, mountains at Lv 4, a rainy city at Lv 8 and a sea
+    with a far sail at Lv 11. The sky, sun and moon stay the same, and each view reads by day, at dusk and at night.
 - **Visiting friends.** "Copy room code" under Customize, or `/quest room code`, gives you a short code like
-  `cq1320300020iep`. A friend presses "Visit a friend" under Customize and pastes it, or runs
+  `cq2203000000020ie`. A friend presses "Visit a friend" under Customize and pastes it, or runs
   `/quest visit <code>`, and sees your room in their band until they press Back home or send their next prompt.
   Nothing of theirs is changed or saved.
 - **Daily quests.** Three a day, the same three for everyone. Once any are done, one button in the quests panel

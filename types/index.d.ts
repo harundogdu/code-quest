@@ -78,7 +78,7 @@ export type CrewRow = { id: string; type: string; label: string; isRunning: bool
 
 export type Crew = { rows: CrewRow[]; done: number; stopped: number }
 
-export type Decor = { wall: string; desk: string; computer: string; lamp: string; mug: string; plant: string; pet: string }
+export type Decor = { species: string; wall: string; desk: string; computer: string; lamp: string; mug: string; plant: string; pet: string; view: string }
 
 declare module 'claude-code' {
   interface PluginState {

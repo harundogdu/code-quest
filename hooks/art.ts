@@ -1,6 +1,9 @@
 // The pictures: pure functions from slow-changing state to SVG strings, so a redraw of the same
 // state hands the surface the same string and running animations are not restarted.
 import type { Decor, Mood } from '../types'
+import { DEFAULT_SPECIES, SPECIES, lookOf, speciesBody, stageNameOf, wearOf } from './companion'
+import type { StageKey } from './companion'
+import { DEFAULT_VIEW, VIEWS, landscapeArt } from './views'
 
 // One place for every colour and size the band uses. `size` is for Svg text only: the host ignores a
 // Text `size` in VS Code. Colours inside the room's own art (`nookSvg`) are part of the picture and stay there.
@@ -29,10 +32,12 @@ export const THEME = {
   size: { svgMin: 11, caption: 11, footnote: 12, body: 13, heading: 15, title: 18 },
   radius: { pill: 6, card: 8, chip: 4, bar: 4 },
   stage: { Egg: '🥚', Sprout: '🌱', Bot: '🤖', Drake: '🐲', Legend: '🏆' },
+  // The glyph before the title for a species that is not the classic one: one for every stage after the egg.
+  species: { fox: '🦊', ghost: '👻', robo: '🤖' },
   // The glyphs of the terminal's status rows: a cup while idle, the streak, the quests.
   term: { idle: '☕', streak: '🔥', quests: '▣' },
   // The glyph before each part of the room in the customizer, keyed by Decor slot.
-  part: { wall: '🎨', desk: '🪵', computer: '💻', lamp: '💡', mug: '☕', plant: '🌱', pet: '🐾' },
+  part: { species: '🦊', wall: '🎨', desk: '🪵', computer: '💻', lamp: '💡', mug: '☕', plant: '🌱', pet: '🐾', view: '🌄' },
   swatch: { ink: '#4A5068', forest: '#3F7A5A', plum: '#7A4F8C', cocoa: '#8A6244', navy: '#3F6FA8' },
   ctx: { warnAt: 70, dangerAt: 90 }, // percent of the context window
   room: { height: 144 },
@@ -49,7 +54,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.17.0'
+export const VERSION = '0.18.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -68,6 +73,17 @@ export type Stage = (typeof STAGES)[number]
 
 export const stageOf = (level: number): Stage => STAGES.find(stage => level >= stage.from) ?? EGG
 
+// What the stage a level is at is called for the chosen species: Sprout for the classic, Kit for the fox.
+export const stageNameFor = (level: number, species: string) => stageNameOf(stageOf(level).name, species)
+
+// The stage as the chosen species is drawn: its own colours for each stage, the egg's and the classic's the shared ones.
+export const lookFor = (level: number, species: string) => {
+  const stage = stageOf(level)
+  const own = lookOf(species, stage.name)
+
+  return own === null ? stage : { ...stage, ...own }
+}
+
 export const star = (x: number, y: number, r: number) => {
   const k = r * 0.3
 
@@ -76,7 +92,13 @@ export const star = (x: number, y: number, r: number) => {
 
 export const INK = '#2B2118'
 
-export const bodyOf = (stage: Stage) => {
+type Worn = { name: string; light: string; body: string; line: string }
+
+export const bodyOf = (stage: Worn, species: string = DEFAULT_SPECIES) => {
+  const own = speciesBody(species, stage.name as StageKey, stage)
+  if (own !== null) {
+    return own
+  }
   const fill = 'url(#mb)'
   const stroke = `stroke="${stage.line}" stroke-width="1.6"`
   const cheeks = '<ellipse cx="20.5" cy="41" rx="2.6" ry="1.6" fill="#FF8FA3" opacity=".55"/>' +
@@ -400,6 +422,11 @@ type Option = { id: string; name: string; level: number }
 
 export const DECOR: ReadonlyArray<{ slot: Slot; label: string; options: readonly Option[] }> = [
   {
+    slot: 'species',
+    label: 'Companion',
+    options: SPECIES.map(({ id, name, level }) => ({ id, name, level })),
+  },
+  {
     slot: 'wall',
     label: 'Wall',
     options: [
@@ -473,9 +500,15 @@ export const DECOR: ReadonlyArray<{ slot: Slot; label: string; options: readonly
       { id: 'cat', name: 'Cat', level: 6 },
     ],
   },
+  {
+    slot: 'view',
+    label: 'View',
+    options: VIEWS.map(({ id, name, level }) => ({ id, name, level })),
+  },
 ]
 
 export const DEFAULT_DECOR: Decor = {
+  species: DEFAULT_SPECIES,
   wall: 'ink',
   desk: 'walnut',
   computer: 'laptop',
@@ -483,6 +516,7 @@ export const DEFAULT_DECOR: Decor = {
   mug: 'coffee',
   plant: 'sprout',
   pet: 'none',
+  view: DEFAULT_VIEW,
 }
 
 // The store outlives every version of the catalogue: an unknown choice falls back to the default.
@@ -505,8 +539,13 @@ export const toDecor = (raw: unknown): Decor => {
 // for the badge keepsakes and the finds as bit sets.
 export type Visit = { level: number; decor: Decor; keepsakes: Keepsake[]; finds: Find[] }
 
-const ROOM_CODE = 'cq1'
-const ROOM_CODE_BODY = 1 + DECOR.length + 4
+const ROOM_CODE = 'cq2'
+// The slots `cq1` held, in its own order: a code from that version is read against this list, whatever DECOR grows to.
+const CQ1_SLOTS: readonly Slot[] = ['wall', 'desk', 'computer', 'lamp', 'mug', 'plant', 'pet']
+const CODE_TAIL = 4
+const bodyLength = (slots: number) => 1 + slots + CODE_TAIL
+// A longer code than any version of ours made is not a room code; a later version's is told apart from junk by its number.
+const CODE_MAX = 64
 const STAGE_LADDER = [...STAGES].reverse().map(stage => stage.from)
 const KEEPSAKE_IDS = KEEPSAKES.map(([keepsake]) => keepsake)
 const FIND_IDS = FINDS.map(find => find.id)
@@ -522,16 +561,19 @@ export const roomCodeOf = (v: Visit) =>
   base36(toBits(FIND_IDS, v.finds), 2)
 
 // A pasted code is someone else's text: it only ever becomes ids from the tables above. `newer`
-// is a code from a later version of Code Quest.
+// is a code from a later version of Code Quest. A `cq1` code has no companion or view of its own,
+// so those two fall back to their defaults.
 export const readRoomCode = (text: string): Visit | 'newer' | null => {
   const code = text.trim().toLowerCase()
-  if (code.length > ROOM_CODE.length + ROOM_CODE_BODY || !/^cq[0-9a-z]+$/.test(code)) {
+  if (code.length > CODE_MAX || !/^cq[0-9a-z]+$/.test(code)) {
     return null
   }
-  if (!code.startsWith(ROOM_CODE)) {
-    return /^cq[2-9]/.test(code) ? 'newer' : null
+  const version = code[2]
+  if (version !== '1' && version !== '2') {
+    return version !== undefined && version >= '3' && version <= '9' ? 'newer' : null
   }
-  if (code.length !== ROOM_CODE.length + ROOM_CODE_BODY) {
+  const slots = version === '1' ? CQ1_SLOTS : DECOR.map(({ slot }) => slot)
+  if (code.length !== ROOM_CODE.length + bodyLength(slots.length)) {
     return null
   }
   const at = (from: number, width: number) => parseInt(code.slice(ROOM_CODE.length + from, ROOM_CODE.length + from + width), 36)
@@ -539,13 +581,15 @@ export const readRoomCode = (text: string): Visit | 'newer' | null => {
   if (level === undefined) {
     return null
   }
-  const decor = toDecor(Object.fromEntries(DECOR.map(({ slot, options }, i) => [slot, options[at(1 + i, 1)]?.id])))
+  const decor = toDecor(
+    Object.fromEntries(slots.map((slot, i) => [slot, DECOR.find(entry => entry.slot === slot)?.options[at(1 + i, 1)]?.id])),
+  )
 
   return {
     level,
     decor,
-    keepsakes: fromBits(KEEPSAKE_IDS, at(1 + DECOR.length, 2)),
-    finds: fromBits(FIND_IDS, at(3 + DECOR.length, 2)),
+    keepsakes: fromBits(KEEPSAKE_IDS, at(1 + slots.length, 2)),
+    finds: fromBits(FIND_IDS, at(3 + slots.length, 2)),
   }
 }
 
@@ -707,9 +751,9 @@ const KEYFRAMES =
   '@keyframes aurora{0%,100%{transform:translateX(0);opacity:.55}50%{transform:translateX(-12px);opacity:1}}' +
   '@keyframes balloon{0%,100%{transform:translate(0,0)}50%{transform:translate(36px,-5px)}}'
 
-type FaceName = 'idle' | 'sleep' | 'cheer' | 'sad' | 'work'
+export type FaceName = 'idle' | 'sleep' | 'cheer' | 'sad' | 'work'
 
-const faceArt = (face: FaceName) => {
+export const faceArt = (face: FaceName) => {
   switch (face) {
     case 'cheer':
       return (
@@ -963,7 +1007,7 @@ const eventArt = (event: SkyEvent | null, lock: Lock) => {
   }
 }
 
-const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, isWinter: boolean, now: number) => {
+const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, isWinter: boolean, now: number, view: string) => {
   const layer = (id: string, top: string, bottom: string, cls: string) =>
     `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${top}"/><stop offset="1" stop-color="${bottom}"/></linearGradient>` +
     `<rect class="${cls}" x="214" y="10" width="112" height="60" fill="url(#${id})"/>`
@@ -988,10 +1032,13 @@ const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, 
         .join('') +
       '</g>'
     : ''
+  // The snow that sits on the hills' peaks belongs to the hills; every view gets the flakes.
   const snow = isWinter
-    ? [[224, 47], [242, 41], [261, 45], [283, 47], [303, 50], [326, 51]]
-        .map(([x, y]) => `<path d="M${(x ?? 0) - 3.5} ${(y ?? 0) + 3}L${x} ${y}l3.5 3q-1.7 1-3.5 0-1.8 1-3.5 0z" fill="#E8EEF7"/>`)
-        .join('') +
+    ? (view === DEFAULT_VIEW
+        ? [[224, 47], [242, 41], [261, 45], [283, 47], [303, 50], [326, 51]]
+            .map(([x, y]) => `<path d="M${(x ?? 0) - 3.5} ${(y ?? 0) + 3}L${x} ${y}l3.5 3q-1.7 1-3.5 0-1.8 1-3.5 0z" fill="#E8EEF7"/>`)
+            .join('')
+        : '') +
       [0.9, 0.6, 1.1, 0.7, 0.9, 0.6, 1, 0.7, 0.9, 0.6, 1.1, 0.7]
         .map((r, i) => {
           const seconds = 9 + ((i * 7) % 6)
@@ -1019,8 +1066,7 @@ const skyArt = (tier: number, isRaining: boolean, rainEnds: number, lock: Lock, 
     '<g class="clouds"><g class="cloud"><ellipse cx="236" cy="24" rx="12" ry="4" fill="#DDE6EE" opacity=".6"/><ellipse cx="244" cy="21" rx="7" ry="4" fill="#DDE6EE" opacity=".6"/></g>' +
     '<g class="cloud cloud2"><ellipse cx="226" cy="36" rx="9" ry="3" fill="#DDE6EE" opacity=".45"/></g></g>' +
     '<g class="daysky"><g class="bird"><g class="wings"><path d="M200 34l4 2 4-2M206 30l3 1.5 3-1.5" fill="none" stroke="#2B3140" stroke-width="1.1" stroke-linecap="round"/></g></g></g>' +
-    '<path d="M214 70V56l10-9 8 6 10-12 10 11 9-7 12 10 10-8 11 9 9-6 11 9 12-8V70z" fill="#232B45"/>' +
-    '<path d="M226 70l5-14 5 14zM300 70l6-16 6 16zM316 70l4-10 4 10z" fill="#0E131F" opacity=".7"/>' +
+    landscapeArt(view, lock) +
     snow +
     `<g class="night">${flies}</g>` +
     rain +
@@ -1397,7 +1443,8 @@ const clockArt = () =>
   `<circle r="1.3" fill="${INK}"/></g>`
 
 export const nookSvg = (n: Nook) => {
-  const stage = stageOf(n.level)
+  const species = n.decor.species
+  const stage = lookFor(n.level, species)
   const epoch = n.now / 1000
   const d = new Date(n.now)
   const local = d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000
@@ -1523,13 +1570,13 @@ export const nookSvg = (n: Nook) => {
       ? `<path class="spark" d="${star(9, 16, 4)}" fill="#FFC94D"/><path class="spark" d="${star(56, 12, 3.5)}" fill="#FFC94D"/>` +
         `<path class="spark" d="${star(55, 30, 3)}" fill="#FFC94D"/>`
       : ''
-  const [capBand, scarfHalf] = WEAR[stage.name] ?? [25, 15.1]
+  const [capBand, scarfHalf] = wearOf(species, stage.name as StageKey) ?? WEAR[stage.name] ?? [25, 15.1]
   const wear = (isWinter ? scarfArt(scarfHalf) : '') + nightcapArt(capBand)
   const lean = agent === 'testing' ? `rotate(5 ${bx} ${BASE})` : ''
   const mascot =
     `<ellipse cx="${bx}" cy="77" rx="25" ry="1.8" fill="#000" opacity=".3"/>` +
     `<ellipse cx="${bx}" cy="74.6" rx="22" ry="3.4" fill="#8A4B5E"/><ellipse cx="${bx}" cy="73.6" rx="17" ry="1.8" fill="#A35E72" opacity=".8"/>` +
-    `<g transform="${lean}"><g transform="translate(${bx - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="${n.isCalm === true ? '' : 'b'}">${bodyOf(stage)}${faces}${wear}</g></g>${sparkles}</g></g>`
+    `<g transform="${lean}"><g transform="translate(${bx - 32 * SCALE} ${BASE - 55.5 * SCALE}) scale(${SCALE})"><g class="hop"><g class="${n.isCalm === true ? '' : 'b'}">${bodyOf(stage, species)}${faces}${wear}</g></g>${sparkles}</g></g>`
   // The thinking dots give way to the mark: Claude is not thinking now, it is waiting on you.
   const waiting = n.isWaiting === true
     ? `<g class="ask"><path d="M${CX + 33} 20l-5 6 1-6z" fill="#D9534F"/>` +
@@ -1626,7 +1673,7 @@ export const nookSvg = (n: Nook) => {
     `<rect x="${-side}" y="0" width="${400 + 2 * side}" height="96" fill="${WALLS[n.decor.wall] ?? '#16181F'}"/>` +
     // Faint panel lines give the wall a surface, so the flanks are not flat.
     `<path d="${Array.from({ length: Math.floor((400 + 2 * side) / 50) + 1 }, (_, i) => `M${-side + i * 50} 0v76`).join('')}" stroke="#FFFFFF" stroke-width=".7" opacity=".05"/>` +
-    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter, n.now) +
+    skyArt(n.tier, n.mood === 'sad' && since < 90, 90 - since, lock, isWinter, n.now, n.decor.view) +
     flowersArt(n.quests, lock) +
     petArt(n.decor.pet) +
     visitorArt(n.visitor) +
@@ -1919,12 +1966,15 @@ export type ShareCard = {
   medals: readonly { id: string; name: string }[]
   /** One line under the medals. */
   caption: string
+  /** The chosen companion; the classic one when left out. */
+  species?: string
 }
 
 // A picture of today to post, drawn from counts only: there is no nickname, no path and no repository in it, as in
 // the card of text. Its text is 19 units or more, so the host's scaling down to 0.6 keeps it at 11 px.
 export const shareCardSvg = (card: ShareCard) => {
-  const stage = stageOf(card.level)
+  const species = card.species ?? DEFAULT_SPECIES
+  const stage = lookFor(card.level, species)
   const { width, height } = THEME.share
   const medals = card.medals.slice(0, 3)
   const spread = width / Math.max(medals.length, 1)
@@ -1947,10 +1997,10 @@ export const shareCardSvg = (card: ShareCard) => {
     '<radialGradient id="sharePlate" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#34343C"/><stop offset="1" stop-color="#1D1D21"/></radialGradient></defs>' +
     `<rect x=".5" y=".5" width="${width - 1}" height="${height - 1}" rx="18" fill="#1D1D21" stroke="${THEME.color.line}"/>` +
     '<circle cx="136" cy="112" r="96" fill="url(#sharePlate)"/>' +
-    `<g transform="translate(${136 - 32 * 2.5} ${112 - 32 * 2.5 + 6}) scale(2.5)">${bodyOf(stage).replace(/url\(#mb\)/g, 'url(#shareBody)')}${faceArt('cheer')}</g>` +
+    `<g transform="translate(${136 - 32 * 2.5} ${112 - 32 * 2.5 + 6}) scale(2.5)">${bodyOf(stage, species).replace(/url\(#mb\)/g, 'url(#shareBody)')}${faceArt('cheer')}</g>` +
     svgText(268, 50, 22, 700, THEME.color.muted, 'Code Quest') +
     svgText(266, 126, 76, 800, THEME.color.accent, `Lv ${card.level}`) +
-    svgText(268, 164, 26, 600, '#E8E2D6', `${card.title} · ${stage.name}`) +
+    svgText(268, 164, 26, 600, '#E8E2D6', `${card.title} · ${stageNameFor(card.level, species)}`) +
     (card.streak > 0
       ? glyphOf('streak-5', THEME.color.amber, 281, 192, 1.1) + svgText(298, 200, 23, 700, THEME.color.amber, `${card.streak}-day streak`)
       : '') +

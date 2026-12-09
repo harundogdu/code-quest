@@ -19,15 +19,20 @@ import {
   readRoomCode,
   relicsSvg,
   roomCodeOf,
+  shareCardSvg,
   sightingsAt,
   skyEventOf,
   skyShownAt,
+  stageNameFor,
   visitorOf,
   xpBarSvg,
 } from '../hooks/art'
 import type { Nook } from '../hooks/art'
+import { SPECIES } from '../hooks/companion'
 import { TERM, TERM_TEXT_COL, cellsOf, sceneRows, termPlanOf, textOf, widthOf as cellsOfLine } from '../hooks/terminal'
+import { CARDS, GOLDEN, PODIUMS, hashOf, steadyOf } from './golden'
 import { rowsOf } from './lines'
+import { VIEWS } from '../hooks/views'
 
 // The contrast of two hex colours, as the web defines it.
 const luminance = (hex: string) => {
@@ -1097,17 +1102,48 @@ test('the chest folds into one line at the next prompt and goes when a new chest
 })
 
 test('a room code holds the stage, the decor and the shelf, and refuses anything else', () => {
-  const room = { level: 23, decor: { ...DEFAULT_DECOR, computer: 'dual', pet: 'cat', wall: 'plum' }, keepsakes: ['vial', 'moon'] as const, finds: ['duck', 'egg'] as const }
+  const room = {
+    level: 23,
+    decor: { ...DEFAULT_DECOR, species: 'ghost', view: 'sea', computer: 'dual', pet: 'cat', wall: 'plum' },
+    keepsakes: ['vial', 'moon'] as const,
+    finds: ['duck', 'egg'] as const,
+  }
   const code = roomCodeOf({ ...room, keepsakes: [...room.keepsakes], finds: [...room.finds] })
-  expect(code).toMatch(/^cq1[0-9a-z]{12}$/)
+  // `cq2`, the stage, nine decor slots and four characters of shelf.
+  expect(code).toMatch(/^cq2[0-9a-z]{14}$/)
   // The stage, not the level: 23 reads back as the Drake's first level.
   expect(readRoomCode(`  ${code.toUpperCase()} `)).toEqual({ level: 21, decor: room.decor, keepsakes: ['vial', 'moon'], finds: ['duck', 'egg'] })
-  expect(readRoomCode('cq2abcdefghijkl')).toBe('newer')
+  expect(readRoomCode('cq3abcdefghijklmn')).toBe('newer')
+  expect(readRoomCode('cq9abcdefghijkl')).toBe('newer')
+  expect(readRoomCode('cq0abcdefghijkl')).toBeNull()
   expect(readRoomCode('hello')).toBeNull()
   expect(readRoomCode(`${code}0`)).toBeNull()
-  expect(readRoomCode('cq1zzzzzzzzzzzz')).toBeNull()
-  expect(readRoomCode('cq1<img src=x>')).toBeNull()
-  expect(readRoomCode('cq1' + '0'.repeat(5000))).toBeNull()
+  expect(readRoomCode(code.slice(0, -1))).toBeNull()
+  expect(readRoomCode('cq2zzzzzzzzzzzzzz')).toBeNull()
+  expect(readRoomCode('cq2<img src=x>')).toBeNull()
+  expect(readRoomCode('cq2' + '0'.repeat(5000))).toBeNull()
+  expect(readRoomCode('cq3' + '0'.repeat(5000))).toBeNull()
+})
+
+test('a cq1 code from 0.17 still opens: its seven slots read as they were, and the companion and view are the defaults', () => {
+  // Built by hand in the old layout: stage 3 (Drake), then wall plum (2), desk oak (1), computer dual (3), lamp paper (3),
+  // mug cocoa (2), plant monstera (3), pet cat (2); then two characters of keepsakes and two of finds.
+  const old = 'cq1' + '3' + '2133232' + '0a' + '0h'
+  expect(old).toHaveLength(15)
+  expect(readRoomCode(old)).toEqual({
+    level: 21,
+    decor: { ...DEFAULT_DECOR, wall: 'plum', desk: 'oak', computer: 'dual', lamp: 'paper', mug: 'cocoa', plant: 'monstera', pet: 'cat' },
+    keepsakes: ['vial', 'hourglass'],
+    finds: ['duck', 'globe'],
+  })
+  expect(readRoomCode(old)).not.toBe('newer')
+  // A cq1 code is exactly its own length; a cq2 body does not pass for one, nor the other way round.
+  expect(readRoomCode(`${old}0`)).toBeNull()
+  expect(readRoomCode(`cq2${old.slice(3)}`)).toBeNull()
+  expect(readRoomCode(`cq1${roomCodeOf({ level: 1, decor: DEFAULT_DECOR, keepsakes: [], finds: [] }).slice(3)}`)).toBeNull()
+  // The new slots default to the classic companion and the hills, whatever the rest says.
+  const read = readRoomCode(old)
+  expect(read !== null && read !== 'newer' ? [read.decor.species, read.decor.view] : []).toEqual(['classic', 'hills'])
 })
 
 test('visiting a friend shows their room for this session only, and the next prompt brings you home', async ($, on) => {
@@ -1118,7 +1154,7 @@ test('visiting a friend shows their room for this session only, and the next pro
   mock.clock(on, { now: NOW })
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
-  const mine = /Your room code: (cq1[0-9a-z]{12})/.exec((await $.command.run(typed('room code'))).text ?? '')?.[1]
+  const mine = /Your room code: (cq2[0-9a-z]{14})/.exec((await $.command.run(typed('room code'))).text ?? '')?.[1]
   expect(mine).toBeDefined()
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   await band.press({ key: 'customize' })
@@ -1149,6 +1185,7 @@ test('visiting a friend shows their room for this session only, and the next pro
   expect(await band.find({ type: 'Input', key: 'visit-code' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: /does not look like a room code/ })).toBeDefined()
   expect((await $.command.run(typed('visit cq9abcdefghijkl'))).text).toContain('newer Code Quest')
+  expect((await $.command.run(typed('visit cq3abcdefghijklmn'))).text).toContain('newer Code Quest')
   expect((await $.command.run(typed('room code'))).text).toContain(mine ?? 'missing')
   await band.unmount()
 })
@@ -1547,7 +1584,7 @@ test('a tab verb opens the Full band for this session and leaves the stored heig
   await next.unmount()
 
   // `room code` still prints the code, and `room` alone is the height.
-  expect((await $.command.run(typed('room code'))).text).toContain('Your room code: cq1')
+  expect((await $.command.run(typed('room code'))).text).toContain('Your room code: cq2')
   expect(written.filter(entry => /^(collapse|look)=/.test(entry))).toEqual([])
   await $.command.run(typed('room'))
   expect(written.slice(-2)).toEqual(['collapse=room', 'look=picture'])
@@ -2064,15 +2101,27 @@ test('Customize folds the part and choice rows away, keeps every key and label, 
   expect((await band.find({ type: 'Button', key: 'customize' }))?.props.dimColor).toBe(false)
   expect(await labelOf('copy-room')).toBe('Copy room code')
   expect(await labelOf('visit-open')).toBe('Visit a friend')
-  const glyphs = ['🎨 Wall', '🪵 Desk', '💻 Computer', '💡 Light', '☕ Drink', '🌱 Plant', '🐾 Pet']
+  const glyphs = ['🦊 Companion', '🎨 Wall', '🪵 Desk', '💻 Computer', '💡 Light', '☕ Drink', '🌱 Plant', '🐾 Pet', '🌄 View']
   for (const [i, slot] of DECOR.entries()) {
     expect(await labelOf(`decor-part-${slot.slot}`)).toBe(glyphs[i])
     expect((await band.find({ type: 'Button', key: `decor-part-${slot.slot}` }))?.props.dimColor).toBe(i !== 0)
   }
-  // The first part's choices, the worn one marked and plain, the others dim.
+  // The first part is the companion: the worn one marked and plain, the others dim, the ones not yet open with their level.
+  expect(await labelOf('decor-species-classic')).toBe('✓ Classic')
+  expect((await band.find({ type: 'Button', key: 'decor-species-classic' }))?.props.dimColor).toBe(false)
+  expect(await labelOf('decor-species-fox')).toBe('Fox · Lv 5')
+  expect((await band.find({ type: 'Button', key: 'decor-species-fox' }))?.props.dimColor).toBe(true)
+  expect(await labelOf('decor-species-ghost')).toBe('Ghost · Lv 10')
+  expect(await labelOf('decor-species-robo')).toBe('Robo · Lv 15')
+  await band.press({ key: 'decor-part-wall' })
   expect(await labelOf('decor-wall-ink')).toBe('✓ Ink')
   expect((await band.find({ type: 'Button', key: 'decor-wall-ink' }))?.props.dimColor).toBe(false)
   expect((await band.find({ type: 'Button', key: 'decor-wall-forest' }))?.props.dimColor).toBe(true)
+  await band.press({ key: 'decor-part-view' })
+  expect(await labelOf('decor-view-hills')).toBe('✓ Hills')
+  expect(await labelOf('decor-view-mountains')).toBe('Mountains · Lv 4')
+  expect(await labelOf('decor-view-city')).toBe('Rainy city · Lv 8')
+  expect(await labelOf('decor-view-sea')).toBe('Sea · Lv 11')
   await band.press({ key: 'decor-part-computer' })
   expect(await labelOf('decor-computer-monitor')).toBe('Monitor · Lv 4')
   expect(await labelOf('decor-computer-laptop')).toBe('✓ Laptop')
@@ -2371,4 +2420,396 @@ test('the room in characters is four rows of sixteen cells for every stage, stat
   expect(planAt('room', 7, busy)).toMatchObject({ form: 'compact', crew: 2 })
   expect(planAt('room', 20, { ...busy, hasVisit: false })).toMatchObject({ form: 'scene', crew: 4 })
   expect(planAt('room', 0).form).toBe('mini')
+})
+
+// ---------------------------------------------------------------- Phase 2b: companions and views
+
+// What 0.17.0 drew for each of the states in `golden.ts`, in UTC. The default companion and view must give these again.
+const DRAWN_BY_0_17: Record<string, string> = {
+  'lv1 h3': '11b0f425',
+  'lv4 h3': '11b0f425',
+  'lv5 h3': '2507a0e9',
+  'lv12 h3': '8f2142f2',
+  'lv21 h3': '427c7754',
+  'lv30 h3': 'a1ae28ae',
+  'lv1 h9': '11b0f425',
+  'lv4 h9': '11b0f425',
+  'lv5 h9': '2507a0e9',
+  'lv12 h9': '8f2142f2',
+  'lv21 h9': '427c7754',
+  'lv30 h9': 'a1ae28ae',
+  'lv1 h14': '11b0f425',
+  'lv4 h14': '11b0f425',
+  'lv5 h14': '2507a0e9',
+  'lv12 h14': '8f2142f2',
+  'lv21 h14': '427c7754',
+  'lv30 h14': 'a1ae28ae',
+  'lv1 h20': '11b0f425',
+  'lv4 h20': '11b0f425',
+  'lv5 h20': '2507a0e9',
+  'lv12 h20': '8f2142f2',
+  'lv21 h20': '427c7754',
+  'lv30 h20': 'a1ae28ae',
+  'coding': '7be549ae',
+  'testing': '6b5f7185',
+  'done': '898c6567',
+  'sad': 'f012d70e',
+  'waiting': '0267a746',
+  'calm': '1932abde',
+  'ring': 'f48d0a1e',
+  'wide': '9fbf62f5',
+  'wide night winter': 'df77069d',
+  'asleep': '168a5235',
+  'helpers': '13517685',
+  'visitor robin': '22f175cf',
+  'visitor snail': 'bd7bfa40',
+  'visitor hedgehog': '90b1628d',
+  'visitor butterfly': '97c5a5fe',
+  'dual paper cat': 'ffc280ef',
+  'crt neon fish': '1ea02b46',
+  'holo lava': '9ce56abf',
+  'monitor candle': '4308c2b6',
+  'podium three': 'a8d839ce',
+  'podium alone': 'db54e560',
+  'podium plain': 'cc6734c0',
+  'card lv30': 'a124e528',
+  'card lv6': 'b1927d0b',
+  'card egg': '6de8867c',
+}
+
+test('with the classic companion and the hills, every room, the podium and the share card are what 0.17.0 drew', () => {
+  const seen: Record<string, string> = {}
+  for (const [name, nook, part] of GOLDEN) {
+    seen[name] = hashOf(steadyOf(nookSvg({ ...nook, decor: { ...DEFAULT_DECOR, ...part } })))
+  }
+  for (const [name, top, isLabeled] of PODIUMS) {
+    seen[name] = hashOf(podiumSvg(top, isLabeled))
+  }
+  for (const [name, card] of CARDS) {
+    seen[name] = hashOf(shareCardSvg(card))
+  }
+  expect(seen).toEqual(DRAWN_BY_0_17)
+  // Naming the defaults is the same as leaving the new slots out.
+  expect(shareCardSvg({ ...CARDS[0]![1], species: 'classic' })).toBe(shareCardSvg(CARDS[0]![1]))
+})
+
+// An SVG source is well formed when its tags nest and no tag names an attribute twice: what a host parses, and fails on.
+const isWellFormed = (svg: string) => {
+  const stack: string[] = []
+  for (const [, close, name = '', attrs = '', selfClosed] of svg.matchAll(/<(\/?)([a-zA-Z][\w:-]*)([^>]*?)(\/?)>/g)) {
+    if (close === '/') {
+      if (stack.pop() !== name) {
+        return false
+      }
+      continue
+    }
+    const names = [...attrs.matchAll(/\s([\w:-]+)=/g)].map(match => match[1])
+    if (new Set(names).size !== names.length) {
+      return false
+    }
+    if (selfClosed !== '/') {
+      stack.push(name)
+    }
+  }
+
+  return stack.length === 0
+}
+
+const LEVELS_OF_STAGE = [1, 5, 12, 21, 30] as const
+const withDecor = (extra: Partial<Nook['decor']>) => ({ decor: { ...DEFAULT_DECOR, ...extra } })
+
+test('every species draws every stage: 20 bodies, well formed, on the shared gradient, under the drawing limit', () => {
+  const at = new Date(2026, 5, 12, 14, 0)
+  const seen = new Set<string>()
+  for (const { id } of SPECIES) {
+    for (const level of LEVELS_OF_STAGE) {
+      const source = roomAt(at, level, { isWorking: false, ...withDecor({ species: id }) })
+      expect(isWellFormed(source), `${id} Lv ${level} is well formed`).toBe(true)
+      expect(source.length, `${id} Lv ${level}`).toBeLessThan(131072 / 2)
+      expect(source, `${id} Lv ${level}`).toContain('url(#mb)')
+      // The face sits on the body: every state's face is in the room, drawn after the body.
+      expect(source.indexOf('class="f-'), `${id} Lv ${level}`).toBeGreaterThan(source.indexOf('url(#mb)'))
+      seen.add(source)
+    }
+  }
+  // 4 species by 5 stages, and the egg is shared: 4 + 4 * 4 different rooms in all, not twenty.
+  const ids = SPECIES.map(species => species.id)
+  expect(ids).toEqual(['classic', 'fox', 'ghost', 'robo'])
+  expect(seen.size).toBe(17)
+  // Each stage of a species is told apart by its shape and not only by its colour.
+  for (const id of ['fox', 'ghost', 'robo']) {
+    const bodies = LEVELS_OF_STAGE.slice(1).map(level => roomAt(at, level, withDecor({ species: id })).replace(/#[0-9A-Fa-f]{6}/g, '#'))
+    expect(new Set(bodies).size, `${id}'s stages differ in shape`).toBe(4)
+  }
+})
+
+test('the egg is every species\' egg, and a stage is named for the species it is drawn as', () => {
+  const at = new Date(2026, 5, 12, 14, 0)
+  for (const level of [1, 2, 3, 4]) {
+    for (const { id } of SPECIES) {
+      expect(roomAt(at, level, withDecor({ species: id })), `Lv ${level} ${id}`).toBe(roomAt(at, level, withDecor({ species: 'classic' })))
+      expect(stageNameFor(level, id)).toBe('Egg')
+    }
+  }
+  const names: Record<string, string[]> = {
+    classic: ['Sprout', 'Bot', 'Drake', 'Legend'],
+    fox: ['Kit', 'Fox', 'Kitsune', 'Ninetail'],
+    ghost: ['Wisp', 'Ghost', 'Phantom', 'Spectre'],
+    robo: ['Chip', 'Robo', 'Mech', 'Titan'],
+  }
+  for (const [id, list] of Object.entries(names)) {
+    expect([5, 11, 12, 20, 21, 29, 30, 99].map(level => stageNameFor(level, id))).toEqual([list[0], list[0], list[1], list[1], list[2], list[2], list[3], list[3]])
+  }
+  // An unknown species is the classic one, as an unknown decor choice always is.
+  expect(stageNameFor(12, 'dragon')).toBe('Bot')
+  expect(roomAt(at, 12, withDecor({ species: 'dragon' }))).toBe(roomAt(at, 12, withDecor({ species: 'classic' })))
+  // The unlock levels: the classic from the start, then 5, 10 and 15.
+  expect(SPECIES.map(species => species.level)).toEqual([1, 5, 10, 15])
+  expect(SPECIES.map(species => species.name)).toEqual(['Classic', 'Fox', 'Ghost', 'Robo'])
+  // The title slot is 22 cells: the longest words still fit it.
+  expect('Ninetail is testing'.length).toBeLessThanOrEqual(22)
+  expect('Architect · Ninetail'.length).toBeLessThanOrEqual(22)
+})
+
+test('every species keeps the nightcap, the scarf, the faces, the paws and the ring working', () => {
+  const winterNight = new Date(2026, 11, 24, 3, 20)
+  const at = new Date(2026, 5, 12, 14, 0)
+  for (const { id } of SPECIES) {
+    for (const level of LEVELS_OF_STAGE) {
+      const decor = withDecor({ species: id })
+      const night = roomAt(winterNight, level, { isWorking: false, ...decor })
+      expect(night, `${id} ${level}`).toContain('class="cap"')
+      expect(night, `${id} ${level}`).toContain('class="scarf"')
+      expect(isWellFormed(night)).toBe(true)
+      for (const face of ['cheer', 'sad', 'work', 'idle']) {
+        const mood = face === 'cheer' ? 'cheer' : face === 'sad' ? 'sad' : 'idle'
+        const room = roomAt(at, level, { isWorking: face === 'work', mood, moodAt: at.getTime() - 500, ...decor })
+        expect(room, `${id} ${level} ${face}`).toContain(`class="f-${face === 'idle' ? 'idle' : face}"`)
+      }
+      // Typing: the paws take the species' own colours, and calm holds the body still.
+      const typing = roomAt(at, level, { agent: 'coding', ...decor })
+      expect(typing).toContain('class="tap"')
+      expect(roomAt(at, level, { isCalm: true, ...decor })).not.toContain('class="b"')
+      expect(roomAt(at, level, { levelUpAt: at.getTime() - 400, ...decor })).toMatch(/<circle class="ring"/)
+      expect(roomAt(at, level, { isWaiting: true, isWorking: true, ...decor })).toContain('class="ask"')
+      expect(roomAt(at, level, { agent: 'done', ...decor })).toContain('class="confetti"')
+    }
+  }
+})
+
+test('each view is its own land under the same sky: the hour turns it, only the city has rain and lit windows, only the sea a sail', () => {
+  const hours = [3, 6, 9, 12, 15, 18, 21].map(hour => new Date(2026, 5, 12, hour, 10))
+  const sky = (source: string) => source.slice(source.indexOf('<clipPath id="pane">'), source.indexOf('<g clip-path="url(#pane)">') + 600)
+  for (const { id } of VIEWS) {
+    for (const when of hours) {
+      const source = roomAt(when, 21, { isWorking: false, ...withDecor({ view: id }) })
+      expect(isWellFormed(source), `${id} ${when.getHours()}h`).toBe(true)
+      expect(source.length).toBeLessThan(131072 / 2)
+      // The sky layers, the sun and moon wheel and the stars are the same for every view.
+      expect(sky(source)).toBe(sky(roomAt(when, 21, { isWorking: false, ...withDecor({ view: 'hills' }) })))
+    }
+  }
+  const at = hours[3]!
+  const draw = (view: string) => roomAt(at, 21, { isWorking: false, ...withDecor({ view }) })
+  const hills = draw('hills')
+  expect(hills).toContain('fill="#232B45"')
+  expect(draw('mountains')).not.toContain('fill="#232B45"/><path d="M226 70l5-14')
+  expect(new Set(VIEWS.map(({ id }) => draw(id))).size).toBe(4)
+  // Land that turns with the light carries the sky's own hour classes.
+  for (const view of ['mountains', 'city', 'sea']) {
+    const source = draw(view)
+    expect(source, view).toMatch(/<path class="dawn" d="[^"]+" fill="#[0-9A-F]{6}"/)
+    expect(source, view).toMatch(/<path class="daysky" d="[^"]+" fill="#[0-9A-F]{6}"/)
+    expect(source, view).toMatch(/<path class="dusk" d="[^"]+" fill="#[0-9A-F]{6}"/)
+  }
+  // Rain streaks fall slowly (2 s or more a streak) and only over the city.
+  const streaks = [...draw('city').matchAll(/style="animation:rain ([\d.]+)s linear/g)].map(match => Number(match[1]))
+  expect(streaks.length).toBeGreaterThanOrEqual(10)
+  expect(Math.min(...streaks)).toBeGreaterThanOrEqual(2)
+  for (const view of ['hills', 'mountains', 'sea']) {
+    expect(draw(view)).not.toContain('style="animation:rain ')
+  }
+  expect(draw('city')).toContain('<g class="night"><rect')
+  expect(draw('sea')).toContain('style="animation:float 6s')
+  expect(draw('city')).not.toContain('style="animation:float 6s')
+  // Winter: the snow on the hills' peaks stays with the hills, and the flakes fall over every view.
+  const winter = (view: string) => roomAt(new Date(2026, 11, 24, 12, 0), 21, withDecor({ view }))
+  expect(winter('hills')).toContain('fill="#E8EEF7"')
+  for (const view of ['mountains', 'city', 'sea']) {
+    expect(winter(view)).not.toContain('fill="#E8EEF7"')
+    expect(winter(view)).toContain('animation:snow')
+  }
+})
+
+test('every companion in every view stays under the drawing limit, in the busiest room, at every hour', () => {
+  for (const { id: species } of SPECIES) {
+    for (const { id: view } of VIEWS) {
+      for (const hour of [0, 6, 12, 18]) {
+        for (const level of [5, 30]) {
+          const source = roomAt(new Date(2026, 11, 24, hour, 0), level, {
+            visitor: 'butterfly',
+            helpers: 3,
+            isWaiting: true,
+            agent: 'testing',
+            ...withDecor({ species, view, pet: 'fish', lamp: 'neon' }),
+          })
+          expect(source.length, `${species} ${view} ${hour}h Lv ${level}`).toBeLessThan(131072 / 2)
+        }
+      }
+    }
+  }
+})
+
+test('the calm scan holds for every companion and view: nothing of the companion is faster than 0.9 s, the land loops take 2 s or more', () => {
+  const COMPANION = new Set(['bob', 'tap', 'blink'])
+  const at = new Date(2026, 11, 8, 14, 0)
+  const rooms = SPECIES.flatMap(({ id: species }) =>
+    VIEWS.flatMap(({ id: view }) => LEVELS_OF_STAGE.map(level => roomAt(at, level, { moodAt: at.getTime() - 500, ...withDecor({ species, view }) }))),
+  )
+  const flaps = new Set<string>()
+  for (const room of rooms) {
+    for (const [, name, seconds, rest] of room.matchAll(/animation:([a-z0-9]+) (\.?\d+(?:\.\d+)?)s([^;}"]*)/g)) {
+      const period = Number(seconds) * (rest?.includes('alternate') === true ? 2 : 1)
+      if (name === 'wings' || name === 'flutter' || name === 'confetti' || name === 'hop' || name === 'pop' || name === 'ring' || name === 'on' || name === 'off') {
+        continue
+      }
+      expect(period, `${name} runs every ${period} s`).toBeGreaterThanOrEqual(COMPANION.has(String(name)) ? 0.9 : rest?.includes('infinite') === true ? 2 : 0)
+      flaps.add(String(name))
+    }
+  }
+  // The scan reached what the new art uses: a tail, wings, twinkling sparks, the city's rain, the waves and the sail.
+  for (const name of ['tail', 'flap', 'twinkle', 'rain', 'creep', 'float']) {
+    expect(flaps.has(name), `the scan reached ${name}`).toBe(true)
+  }
+  // A calm room freezes every one of them in its source.
+  expect(roomAt(at, 30, { isCalm: true, ...withDecor({ species: 'fox', view: 'city' }) })).toContain('*{animation-play-state:paused!important}')
+})
+
+test('the companion and the view are chosen in the customizer, kept for every session, and a locked choice only names its level', async ($, on) => {
+  engine(on)
+  // Lv 12: the fox (Lv 5) and the ghost (Lv 10) are open, the robo (Lv 15) is not; the sea (Lv 11) is, the city (Lv 8) is.
+  const { rows } = keepStore(on, { profile: { xp: 3850, day: '2026-12-08', streak: 1, bestStreak: 1 } })
+  const clock = mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const mount = (isWorking = false) => $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, isWorking } })
+  const band = await mount()
+  const text = (find: string | RegExp) => band.find({ type: 'Text', text: find })
+  expect(await text('Tech lead · Bot')).toBeDefined()
+  await band.press({ key: 'customize' })
+  await band.press({ key: 'decor-species-robo' })
+  expect(await text('Robo unlocks at Lv 15.')).toBeDefined()
+  expect((await roomOf(band))?.props.source).not.toContain('#35477F')
+  await band.press({ key: 'decor-species-fox' })
+  expect((await band.find({ type: 'Button', key: 'decor-species-fox' }))?.props.label).toBe('✓ Fox')
+  expect((await band.find({ type: 'Button', key: 'decor-species-classic' }))?.props.dimColor).toBe(true)
+  // Stored with the rest of the room, so the next session finds it.
+  expect((rows.get('decor') as { species: string }).species).toBe('fox')
+  // The title, the state sentence and the card carry the species' own stage name: Lv 12 is a Fox.
+  expect(await text('Tech lead · Fox')).toBeDefined()
+  expect(await text('Tech lead · Bot')).toBeUndefined()
+  expect(String((await roomOf(band))?.props.alt)).toBe("The Lantern Nook: your Fox companion's room")
+  expect(await text('🦊')).toBeDefined()
+  expect(String((await roomOf(band))?.props.source)).toContain('#EE7B30')
+  expect((await $.command.run(typed('card'))).text).toContain('Code Quest · Lv 12 Tech lead · Fox companion')
+
+  await band.press({ key: 'decor-part-view' })
+  await band.press({ key: 'decor-view-sea' })
+  expect(String((await roomOf(band))?.props.source)).toContain('#F4EFE6')
+  expect((rows.get('decor') as { view: string }).view).toBe('sea')
+  await band.unmount()
+
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  const busy = await mount(true)
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'a', new_string: 'b' })
+  expect(await busy.find({ type: 'Text', text: 'Fox is typing' })).toBeDefined()
+  await busy.unmount()
+  await $.turn.complete(answered('t1'))
+  await clock.advance(7000)
+
+  // A new session in the same store finds the same companion and the same view.
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const next = await mount()
+  expect(await next.find({ type: 'Text', text: 'Tech lead · Fox' })).toBeDefined()
+  expect(String((await roomOf(next))?.props.source)).toContain('#F4EFE6')
+  await next.unmount()
+})
+
+test('the share card, a friend\'s visit and the evolution toast say the species\' own stage name', async ($, on) => {
+  const placed: string[] = []
+  engine(on, placed, [], [], () => [], () => [row(1, 'Harun', 700, 5)])
+  // Lv 4, a few XP short of Lv 5: the turn's own five carry it over, and the fox is a Kit from then on.
+  mock.store(on, {
+    profile: { xp: 697, day: '2026-12-08', streak: 1, bestStreak: 1 },
+    decor: { ...DEFAULT_DECOR, species: 'fox' },
+    ...PLAYER,
+  })
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+  on('ui.copy', () => ({ value: { isCopied: false, reason: 'no-clipboard' as const } }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  const recap = await $.ui.mount({
+    plugin: 'code-quest',
+    surface: 'vscode',
+    component: 'Placed',
+    requestId: `row-${placed[0]}`,
+    props: { id: placed[0] ?? '', plugin: 'code-quest' },
+  })
+  expect(await recap.find({ type: 'Text', text: 'Your companion evolved into a Kit!' })).toBeDefined()
+  await recap.unmount()
+
+  // The share panel: the picture is the fox, and its caption and the lines beside it say Kit.
+  await $.command.run(typed('full'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  await band.press({ key: 'share' })
+  const card = await svgNamed(band, /^Share card/)
+  expect(String(card?.props.source)).toContain('Developer · Kit')
+  expect(String(card?.props.source)).toContain('#F4A64E')
+  expect(await band.find({ type: 'Text', text: /^Code Quest · Lv 5 Developer · Kit companion$/ })).toBeDefined()
+  await band.unmount()
+
+  // A friend's room: the code carries the companion, and the words beside the picture name its stage.
+  const friend = roomCodeOf({ level: 25, decor: { ...DEFAULT_DECOR, species: 'ghost', view: 'city' }, keepsakes: [], finds: [] })
+  expect((await $.command.run(typed(`visit ${friend}`))).text).toContain("Visiting a friend's room: Phantom · Laptop · No pet")
+  const away = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(String((await roomOf(away))?.props.alt)).toBe("A friend's room: Phantom · Laptop · No pet · 0 keepsakes")
+  const source = String((await roomOf(away))?.props.source)
+  expect(source).toContain('#2B7466')
+  expect(source).toContain('style="animation:rain ')
+  await away.unmount()
+})
+
+test('the podium draws everyone as the classic companion, including you, whatever you chose', async ($, on) => {
+  engine(on, [], [], [], () => [], () => [row(1, 'Ada', 745), row(2, 'Harun', 700, 6)])
+  mock.store(on, { ...SPROUT, ...PLAYER, decor: { ...DEFAULT_DECOR, species: 'ghost' } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('ranks'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const source = String((await svgNamed(band, /^Podium/))?.props.source)
+  // Lv 6 is the classic Sprout green; the ghost's own colours and shapes are nowhere in it.
+  expect(source).toContain('#5FC274')
+  expect(source).not.toContain('#C6B6F2')
+  expect(source).not.toContain('class="w ')
+  await band.unmount()
+})
+
+test('the terminal keeps its classic ASCII companion whatever species is chosen, and still fits its rows', async ($, on) => {
+  engine(on)
+  mock.store(on, { ...SPROUT, decor: { ...DEFAULT_DECOR, species: 'robo', view: 'sea' } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('room'))
+  const band = await termBand($, 90, 9)
+  const rows = (await shown(band, 90)).rows
+  expect(rows.length).toBeGreaterThan(0)
+  expect(rows.length).toBeLessThanOrEqual(9)
+  expect(rows.join('\n')).toContain('Lv 6')
+  await band.unmount()
 })

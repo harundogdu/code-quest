@@ -27,6 +27,7 @@ import {
   sightingsAt,
   skyEventOf,
   skyShownAt,
+  stageNameFor,
   stageOf,
   streakTier,
   toDecor,
@@ -218,7 +219,7 @@ const seat = atom({ plugin: 'code-quest', key: 'seat' } as const, null as Seat |
 const board = atom({ plugin: 'code-quest', key: 'board' } as const, null as Board | null)
 const note = atom({ plugin: 'code-quest', key: 'note' } as const, '')
 const decor = atom({ plugin: 'code-quest', key: 'decor' } as const, DEFAULT_DECOR as Decor)
-const decorSlot = atom({ plugin: 'code-quest', key: 'decorSlot' } as const, 'wall')
+const decorSlot = atom({ plugin: 'code-quest', key: 'decorSlot' } as const, 'species')
 const isVisitOpen = atom({ plugin: 'code-quest', key: 'isVisitOpen' } as const, false)
 // The room code of a friend's room being visited, for this session only; '' at home.
 const visiting = atom({ plugin: 'code-quest', key: 'visiting' } as const, '')
@@ -658,7 +659,7 @@ const plural = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 // Today as a few plain lines to paste into a chat: counts and the room only, never a path, a
 // repository or the nickname.
-const cardOf = (v: View, sky: SkyEvent | null, found: number) => {
+const cardOf = (v: View, sky: SkyEvent | null, found: number, species: string) => {
   const owned = BADGES.filter(badge => v.badges.includes(badge.id)).length
   const today = [
     `+${v.todayXp} XP`,
@@ -671,7 +672,7 @@ const cardOf = (v: View, sky: SkyEvent | null, found: number) => {
   ]
 
   return [
-    `Code Quest · Lv ${v.level} ${v.title} · ${stageOf(v.level).name} companion`,
+    `Code Quest · Lv ${v.level} ${v.title} · ${stageNameFor(v.level, species)} companion`,
     [v.streak > 0 ? `${v.streak}-day streak` : '', `${owned}/${BADGES.length} badges`, found > 0 ? `${found}/${FINDS.length} keepsakes` : '']
       .filter(part => part !== '')
       .join(' · '),
@@ -1279,7 +1280,7 @@ const restLineOf = (v: View) => {
 
 const copyCard = async ($: EngineInterface, surface?: RenderSurface) => {
   const now = await $.clock.now()
-  const text = cardOf(viewOf(await read($, game), now), skyEventOf(now), toFinds(await read($, finds)).length)
+  const text = cardOf(viewOf(await read($, game), now), skyEventOf(now), toFinds(await read($, finds)).length, (await read($, decor)).species)
   const copied = await $.ui.copy({ text, surface })
 
   return { text, isCopied: copied.isCopied }
@@ -1508,7 +1509,7 @@ const optionName = (slot: Slot, id: string) => DECOR.find(entry => entry.slot ==
 // What a visit shows in words, for the band beside the picture and for the terminal without one.
 const roomWords = (guest: Visit) =>
   [
-    `${stageOf(guest.level).name}`,
+    stageNameFor(guest.level, guest.decor.species),
     optionName('computer', guest.decor.computer),
     optionName('pet', guest.decor.pet),
     plural(guest.keepsakes.length + guest.finds.length, 'keepsake'),
@@ -1688,8 +1689,8 @@ const agentStateOf = (isWorking: boolean, work: AgentWork, doneAtMs: number, now
 }
 
 // The title slot says what the companion is at while nothing else (a sight, a visitor) has the slot.
-const sentenceOf = (state: AgentState, stage: Stage, rank: string) =>
-  state.id === 'coding' ? `${stage.name} is typing` : state.id === 'testing' ? `${stage.name} is testing` : state.id === 'done' ? `${stage.name} is done` : rank
+const sentenceOf = (state: AgentState, name: string, rank: string) =>
+  state.id === 'coding' ? `${name} is typing` : state.id === 'testing' ? `${name} is testing` : state.id === 'done' ? `${name} is done` : rank
 
 // What the person can press. Each is already guarded, so a builder never handles an error.
 type Acts = {
@@ -1718,11 +1719,17 @@ type BandInput = {
   ready: ReturnType<typeof claimable>
   slot: RenderElement | null
   stage: Stage
+  /** The emoji before the title: the egg's, or the chosen species'. */
+  stageGlyph: string
   state: AgentState
   /** The Room tab's Customize button, carried at the tab row's end so the room needs no row of its own. */
   tabEnd: RenderElement | null
   v: View
 }
+
+// The egg is everyone's; after it the glyph is the chosen species' own.
+const stageGlyphOf = (stage: Stage['name'], species: string) =>
+  stage === 'Egg' ? THEME.stage.Egg : (THEME.species[species as keyof typeof THEME.species] ?? THEME.stage[stage])
 
 const tabLabels = (b: BandInput, hasCounts = true) =>
   [
@@ -1834,7 +1841,7 @@ const headerRow = (ui: Ui, b: BandInput) => {
 
   return (
     <ui.Box key="header" flexDirection="row" alignItems="center" gap={1}>
-      {!isNarrow && <ui.Text>{THEME.stage[b.stage.name]}</ui.Text>}
+      {!isNarrow && <ui.Text>{b.stageGlyph}</ui.Text>}
       {levelPill(ui, b.v)}
       {!isNarrow && (
         <ui.Box width={TITLE_CELLS} flexShrink={1}>
@@ -1867,7 +1874,7 @@ const miniRow = (ui: Ui, b: BandInput) => {
 
   return (
     <ui.Box key="mini" flexDirection="row" alignItems="center" gap={1}>
-      {!isNarrow && <ui.Text>{THEME.stage[b.stage.name]}</ui.Text>}
+      {!isNarrow && <ui.Text>{b.stageGlyph}</ui.Text>}
       {levelPill(ui, b.v)}
       {b.bar}
       {!isNarrow && (
@@ -2237,6 +2244,8 @@ export const register: Register = on => {
     const owned = BADGES.filter(badge => v.badges.includes(badge.id)).length
     const stage = stageOf(v.level)
     const room = await read($, decor)
+    // What the companion is called at this level, in the chosen species' own words.
+    const named = stageNameFor(v.level, room.species)
     const foundNow = toFinds(await read($, finds))
     const team = await read($, crew)
     // The agents' rows: one each up to the limit, and one for the tally of the ones that are over or done.
@@ -2687,7 +2696,7 @@ export const register: Register = on => {
     // stands for, and where the slot is too narrow for it the text lines are the card.
     if (isShareOpen) {
       const slotPx = e.props.bodyColumns * THEME.px.cell
-      const cardLines = cardOf(v, skyEventOf(now), foundNow.length).split('\n')
+      const cardLines = cardOf(v, skyEventOf(now), foundNow.length, room.species).split('\n')
       const earnedIds = BADGES.filter(badge => v.badges.includes(badge.id))
       // The badges later in the list are the harder ones: the card shows the last three earned.
       const best = earnedIds.slice(-3).map(badge => ({ id: badge.id, name: badge.name }))
@@ -2697,6 +2706,7 @@ export const register: Register = on => {
         streak: v.streak,
         medals: best,
         caption: `Today: +${v.todayXp} XP · ${v.quests.filter(quest => quest.isClaimed).length}/${QUESTS_A_DAY} quests`,
+        species: room.species,
       })
       const cardWidth = Math.round(THEME.share.width * THEME.share.scale)
       const cardHeight = Math.round(THEME.share.height * THEME.share.scale)
@@ -2787,13 +2797,14 @@ export const register: Register = on => {
       hasArt,
       isSky,
       isSharing: isShareOpen,
-      label: isSky ? skyLine : sentenceOf(state, stage, `${v.title} · ${stage.name}`),
+      label: isSky ? skyLine : sentenceOf(state, named, `${v.title} · ${named}`),
       mode,
       open,
       owned,
       ready,
       slot: actionSlot(ui, { acts, mode, open, ready, v }, guest !== null),
       stage,
+      stageGlyph: stageGlyphOf(stage.name, room.species),
       state,
       tabEnd:
         mode === 'full' && open === 'room' && guest === null ? (
@@ -2935,7 +2946,7 @@ export const register: Register = on => {
         {showsScene &&
           art(
             scene,
-            guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${stage.name} companion's room`,
+            guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${named} companion's room`,
             undefined,
             WIDE_HEIGHT,
           )}
@@ -2965,6 +2976,7 @@ export const register: Register = on => {
       return next(e)
     }
     const names = recap.badges.map(badgeName).join(', ')
+    const evolved = stageNameFor(recap.levelUp, (await read($, decor)).species)
     const title = recap.levelUp > 0 ? `Level up: Lv ${recap.levelUp} · ${titleOf(recap.levelUp)}` : `New badge: ${names}`
     const { Box, Text } = $.ui.resolve(e)
     let picture: RenderElement | null = null
@@ -2980,7 +2992,7 @@ export const register: Register = on => {
           <Text bold color="warning">{title}</Text>
           {recap.levelUp > 0 && recap.badges.length > 0 && <Text>{`New badge: ${names}`}</Text>}
           {recap.levelUp > 0 && stageOf(recap.levelUp).from === recap.levelUp && recap.levelUp > 1 && (
-            <Text color="claude">{`Your companion evolved into a ${stageOf(recap.levelUp).name}!`}</Text>
+            <Text color="claude">{`Your companion evolved into a ${evolved}!`}</Text>
           )}
           <Text dimColor>{recap.chest > 0 ? `Daily chest +${recap.xp} XP` : `This turn +${recap.xp} XP`}</Text>
         </Box>
