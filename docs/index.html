@@ -4,6 +4,12 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Code Quest · a cozy room above your Claude Code prompt</title>
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://harundogdu.github.io/code-quest/">
+<meta property="og:title" content="Code Quest · a cozy room above your Claude Code prompt">
+<meta property="og:description" content="A Claude Code plugin that turns your real edits, tests, commits and builds into a small RPG. No model tokens; nothing sent unless you join the leaderboard.">
+<meta property="og:image" content="https://harundogdu.github.io/code-quest/preview.png">
+<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22%3E%3Ctext y=%22.9em%22 font-size=%2290%22%3E%F0%9F%8C%B1%3C/text%3E%3C/svg%3E">
 <meta name="description" content="A Claude Code plugin: a little room above your prompt that reacts to your real edits, tests, commits and builds. No model tokens, nothing sent unless you join the leaderboard.">
 <style>
@@ -224,7 +230,7 @@
 
           <pre class="term" id="term" hidden></pre>
         </div>
-        <p class="caption" data-i18n="caption">This is the plugin's own drawing code running in your browser, at your local time. Press a part under the room to try its choices.</p>
+        <p class="caption" data-i18n="caption">This is the plugin's own drawing code running in your browser, at your local time. It walks through the agent's states until you press something; press a part under the room to try its choices.</p>
       </div>
     </div>
   </section>
@@ -347,7 +353,9 @@ const nook = width => {
 
 const drawRoom = () => {
   const img = document.getElementById('room');
-  const width = Math.max(320, Math.round(img.parentElement.clientWidth));
+  // The plugin caps the room's height in a wide panel and runs the wall on; the page draws the canvas itself and lets
+  // it fill the card, so the room reads at the size of the reference.
+  const width = Math.min(720, Math.max(320, Math.round(img.parentElement.clientWidth)));
   const svg = CQ.nookSvg(nook(width));
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   img.alt = `${CQ.stageNameFor(s.level, s.decor.species)} in its room, ${STATES[s.agent].label.toLowerCase()}`;
@@ -432,6 +440,13 @@ document.getElementById('parts').onclick = e => {
   if (choice) s.decor = { ...s.decor, [s.open]: choice };
   if (slot || choice) draw();
 };
+const AUTO = ['idle', 'coding', 'testing', 'done'];
+let autoTimer = matchMedia('(prefers-reduced-motion: reduce)').matches ? null : setInterval(() => {
+  s.agent = AUTO[(AUTO.indexOf(s.agent) + 1) % AUTO.length];
+  draw();
+}, 3200);
+const stopAuto = () => { clearInterval(autoTimer); autoTimer = null; };
+document.getElementById('demo').addEventListener('click', stopAuto, true);
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(draw, 120); });
 setInterval(() => { if (s.view !== 'term' && s.view !== 'line') drawRoom(); }, 60000);
@@ -446,7 +461,7 @@ const TEXT = {
     copy: 'Copy', copied: 'Copied', heroNote: 'Runs in the terminal, VS Code and the desktop app · free and open source', desktopHow: 'desktop app steps',
     ctlView: 'View', ctlAgent: 'Agent', ctlLevel: 'Level', terminal: 'Terminal', zeroTok: '0 model tokens',
     promptPh: 'Ask Claude to fix the failing test…',
-    caption: "This is the plugin's own drawing code running in your browser, at your local time. Press a part under the room to try its choices.",
+    caption: "This is the plugin's own drawing code running in your browser, at your local time. It walks through the agent's states until you press something; press a part under the room to try its choices.",
     partsHint: 'Press a part to see its choices; in the plugin a locked one opens at the level shown.',
     codeNote: 'In the plugin this copies your room code for a friend.', installCopied: 'Install command copied',
     featKicker: 'Built for focus', featTitle: 'Playful when you glance up. Quiet while you work.',
@@ -479,7 +494,7 @@ const TEXT = {
     copy: 'Kopyala', copied: 'Kopyalandı', heroNote: 'Terminalde, VS Code’da ve masaüstü uygulamasında çalışır · ücretsiz ve açık kaynak', desktopHow: 'masaüstü uygulamasında kurulum',
     ctlView: 'Görünüm', ctlAgent: 'Ajan', ctlLevel: 'Seviye', terminal: 'Terminal', zeroTok: '0 model token',
     promptPh: 'Claude’dan bozuk testi düzeltmesini iste…',
-    caption: 'Bu, eklentinin kendi çizim kodu; tarayıcında, senin yerel saatinle çalışıyor. Odanın altındaki bir parçaya basıp seçeneklerini dene.',
+    caption: 'Bu, eklentinin kendi çizim kodu; tarayıcında, senin yerel saatinle çalışıyor. Sen bir şeye basana kadar ajanın durumları arasında kendi kendine dolaşır. Odanın altındaki bir parçaya basıp seçeneklerini dene.',
     partsHint: 'Bir parçaya basınca seçenekleri açılır; eklentide kilitli olan, yanında yazan seviyede açılır.',
     codeNote: 'Eklentide bu düğme, arkadaşına vereceğin oda kodunu kopyalar.', installCopied: 'Kurulum komutu kopyalandı',
     featKicker: 'Odağı bozmadan', featTitle: 'Başını kaldırınca keyifli. Çalışırken sessiz.',

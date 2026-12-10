@@ -2232,6 +2232,8 @@ test('the terminal keeps its Customize toggle, one part held open and the glyph 
   await band.press({ key: 'customize' })
   expect(await labelOf('customize')).toBe('Done')
   expect(await labelOf('decor-part-wall')).toBe('🎨 Wall')
+  // The companion's part is Avatar here too, as in the editor's band.
+  expect(await labelOf('decor-part-species')).toBe('🦊 Avatar')
   expect(await labelOf('decor-species-classic')).toBe('✓ Classic')
   expect(await labelOf('copy-room')).toBe('Copy room code')
   await band.press({ key: 'decor-part-wall' })
@@ -2611,10 +2613,10 @@ test('the room in characters is four rows of sixteen cells for every stage, stat
 
 // ---------------------------------------------------------------- Phase 2b: companions and views
 
-// What 0.22.0 draws for each of the states in `golden.ts`, in UTC: the room drawn on the reference's canvas. The default
+// What 0.23.0 draws for each of the states in `golden.ts`, in UTC: the room drawn on the reference's canvas. The default
 // companion and view must give these again, so a new species or view can never alter an existing room. The podium and the
 // share card are the 0.17.0 ones, untouched.
-const DRAWN_BY_0_22: Record<string, string> = {
+const DRAWN_BY_0_23: Record<string, string> = {
   'lv1 h3': 'bb5a9cd5',
   'lv4 h3': 'a32d5884',
   'lv5 h3': 'f4da13e3',
@@ -2647,9 +2649,9 @@ const DRAWN_BY_0_22: Record<string, string> = {
   'calm': '4ed968e8',
   'ring': '740b6bac',
   'wide': 'f2e4d745',
-  'wide night winter': '6db13fed',
+  'wide night winter': '80a076f7',
   'asleep': '7ed03fa9',
-  'helpers': 'c7f623c5',
+  'helpers': '1afb5361',
   'visitor robin': '072e4f8e',
   'visitor snail': '091a7419',
   'visitor hedgehog': '37f5e420',
@@ -2666,7 +2668,7 @@ const DRAWN_BY_0_22: Record<string, string> = {
   'card egg': '6de8867c',
 }
 
-test('with the classic companion and the hills, every room is what 0.22.0 draws, and the podium and the share card are what 0.17.0 drew', () => {
+test('with the classic companion and the hills, every room is what 0.23.0 draws, and the podium and the share card are what 0.17.0 drew', () => {
   const seen: Record<string, string> = {}
   for (const [name, nook, part] of GOLDEN) {
     seen[name] = hashOf(steadyOf(nookSvg({ ...nook, decor: { ...DEFAULT_DECOR, ...part } })))
@@ -2677,7 +2679,7 @@ test('with the classic companion and the hills, every room is what 0.22.0 draws,
   for (const [name, card] of CARDS) {
     seen[name] = hashOf(shareCardSvg(card))
   }
-  expect(seen).toEqual(DRAWN_BY_0_22)
+  expect(seen).toEqual(DRAWN_BY_0_23)
   // Naming the defaults is the same as leaving the new slots out.
   expect(shareCardSvg({ ...CARDS[0]![1], species: 'classic' })).toBe(shareCardSvg(CARDS[0]![1]))
 })

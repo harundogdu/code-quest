@@ -107,7 +107,7 @@ what the new one saved.
   ![Four rooms with a comet, the northern lights, a rainbow and the Geminids](docs/sky.png)
 - **The companion.**
   - It starts as an Egg and grows into a Sprout at Lv 5, a Bot at Lv 12, a Drake at Lv 21 and a Legend at Lv 30.
-  - Three more species unlock under Companion on the Room tab: a fox at Lv 5 (Kit, Fox, Kitsune, Ninetail), a ghost at
+  - Three more species unlock under Avatar on the Room tab: a fox at Lv 5 (Kit, Fox, Kitsune, Ninetail), a ghost at
     Lv 10 (Wisp, Ghost, Phantom, Spectre) and a robot at Lv 15 (Chip, Robo, Mech, Titan). They grow at the same
     levels as the classic one, and every species shares the Egg.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.

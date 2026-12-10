@@ -55,7 +55,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.22.0'
+export const VERSION = '0.23.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -1123,8 +1123,8 @@ const flowersArt = (quests: number, lock: Lock) =>
     )
     .join('')
 
-// A little helper bot for each agent at work, standing at the front of the desk below the window,
-// clear of the sill's flowers and pet.
+// A little helper bot for each agent at work, on the floor in front of the laptop and the window, so none of them
+// stands across the sill.
 const HELPERS = [
   [238, '#B9C6E4', '#6C7FA8'],
   [262, '#E6CDB8', '#A27C62'],
@@ -1757,7 +1757,7 @@ export const nookSvg = (n: Nook) => {
     computerArt(n.decor.computer, isTyping, agent) +
     keyboard +
     paws +
-    placed(helpersArt(n.helpers, lock), [238, 81], [360, 141.5], 1.3) +
+    placed(helpersArt(n.helpers, lock), [238, 81], [356, 160], 1.15) +
     placed(mugArt(n.decor.mug, n.tier), [70, 76], [574, 138], 1.5) +
     plantArt(n.decor.plant) +
     '</svg>'

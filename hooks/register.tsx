@@ -1511,7 +1511,7 @@ const pressCopyRoom = async ($: EngineInterface, surface: RenderSurface) => {
   await update($, note, () => (isCopied ? `Room code copied: ${code}` : `Your room code: ${code}`))
 }
 
-// The band in an editor calls the companion's part Avatar, as the picture's own panel does; the terminal keeps its word.
+// Every surface calls the companion's part Avatar, as the reference's panel does.
 const PART_LABEL: Partial<Record<Slot, string>> = { species: 'Avatar' }
 
 const optionName = (slot: Slot, id: string) => DECOR.find(entry => entry.slot === slot)?.options.find(option => option.id === id)?.name ?? id
@@ -2787,7 +2787,7 @@ export const register: Register = on => {
             {DECOR.map(item => (
               <Button
                 key={`decor-part-${item.slot}`}
-                label={hasArt ? (PART_LABEL[item.slot] ?? item.label) : isPlain ? item.label : `${THEME.part[item.slot]} ${item.label}`}
+                label={hasArt || isPlain ? (PART_LABEL[item.slot] ?? item.label) : `${THEME.part[item.slot]} ${PART_LABEL[item.slot] ?? item.label}`}
                 dimColor={item.slot !== entry?.slot}
                 onPress={guarded($, () => update($, decorSlot, was => (hasArt && was === item.slot ? '' : item.slot)))}
               />
