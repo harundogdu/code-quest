@@ -1361,9 +1361,9 @@ const loadCtx = async ($: EngineInterface) => {
 // Read only while the pill is on, so a band that does not show it asks for nothing. A reading that fails is no pill.
 const ctxPercent = async ($: EngineInterface) => {
   try {
-    const { percent } = (await $.session.usage()).context
+    const { percent, tokens } = (await $.session.usage()).context
 
-    return typeof percent === 'number' ? Math.round(percent) : null
+    return typeof percent === 'number' ? { percent: Math.round(percent), tokens: typeof tokens === 'number' ? tokens : null } : null
   } catch {
     return null
   }
@@ -1716,6 +1716,8 @@ type BandInput = {
   columns: number
   /** The percent of the context window, or null when the pill is off or the engine has no reading. */
   ctx: number | null
+  /** The tokens in the context window, when the engine counts them. */
+  ctxTokens: number | null
   hasArt: boolean
   /** Today's sight or the visitor, which wins over the title. */
   isSky: boolean
@@ -1756,7 +1758,8 @@ type Unit = { cells: number; el: RenderElement }
 const levelText = (v: View) => ` Lv ${v.level} `
 const stateText = (b: BandInput) => ` ● ${b.state.label} `
 const xpText = (v: View) => `${v.into}/${v.need} to Lv ${v.level + 1}`
-const ctxText = (ctx: number) => ` ctx ${ctx}% `
+const tokensText = (tokens: number) => (tokens < 1000 ? `${tokens}` : `${Math.round(tokens / 1000)}k`)
+const ctxText = (ctx: number, tokens: number | null) => ` ctx ${ctx}%${tokens === null ? '' : ` · ${tokensText(tokens)} tok`} `
 const buttonCells = (label: string) => cellsOf(label) + BUTTON_PAD_CELLS
 // Cells of a row: what it holds and one cell between neighbours.
 const spanOf = (units: readonly { cells: number }[]) => units.reduce((sum, unit) => sum + unit.cells, 0) + Math.max(0, units.length - 1)
@@ -1817,10 +1820,10 @@ const ctxUnit = (ui: Ui, b: BandInput): Unit | null => {
   const color = b.ctx >= THEME.ctx.dangerAt ? THEME.color.danger : b.ctx >= THEME.ctx.warnAt ? THEME.color.amber : THEME.color.muted
 
   return {
-    cells: cellsOf(ctxText(b.ctx)),
+    cells: cellsOf(ctxText(b.ctx, b.ctxTokens)),
     el: (
       <ui.Text key="ctx" mono color={color} backgroundColor={THEME.color.chipBg}>
-        {ctxText(b.ctx)}
+        {ctxText(b.ctx, b.ctxTokens)}
       </ui.Text>
     ),
   }
@@ -1889,7 +1892,18 @@ const rowOf = (ui: Ui, key: string, children: readonly RenderElement[]) => (
 // context, the share button and the height switch with what is waiting to be taken; row C the XP bar stretched over
 // what is free, its figures and the state. A and B share one row when they fit with a short title; B goes onto a row
 // of its own, or two, when they do not.
+// The token count is a nicety: it shows only where it costs the header no row.
 const headerRows = (ui: Ui, b: BandInput): RenderElement[] => {
+  const rows = headerRowsOf(ui, b)
+  if (b.ctxTokens === null) {
+    return rows
+  }
+  const lean = headerRowsOf(ui, { ...b, ctxTokens: null })
+
+  return lean.length < rows.length ? lean : rows
+}
+
+const headerRowsOf = (ui: Ui, b: BandInput): RenderElement[] => {
   const room = b.columns - EDGE_CELLS
   const level = levelUnit(ui, b.v)
   const title: Unit = {
@@ -1982,7 +1996,7 @@ const miniRow = (ui: Ui, b: BandInput) => {
     ['state', stateUnit(ui, b)],
     ['pace', paceUnit(ui, b, true)],
     ['quests', { cells: cellsOf(questsText), el: <ui.Text key="quests" dimColor>{questsText}</ui.Text> }],
-    ['ctx', ctxUnit(ui, b)],
+    ['ctx', ctxUnit(ui, { ...b, ctxTokens: null })],
   ]
   const plan = (isGlyph: boolean) => {
     const switcher = switchUnit(ui, b, isGlyph)
@@ -2934,11 +2948,13 @@ export const register: Register = on => {
       tab: target => guarded($, () => showTab($, target, !hasArt)),
     }
     const isSky = hasArt && skyLine !== ''
+    const ctxReading = (await read($, isCtxShown)) ? await ctxPercent($) : null
     const band: BandInput = {
       acts,
       bar: width => art(xpBarSvg(v.into, v.need, Math.round(width), BAR_HEIGHT), `${v.into} of ${v.need} XP to Lv ${v.level + 1}`, Math.round(width), BAR_HEIGHT),
       columns: e.props.bodyColumns,
-      ctx: (await read($, isCtxShown)) ? await ctxPercent($) : null,
+      ctx: ctxReading?.percent ?? null,
+      ctxTokens: ctxReading?.tokens ?? null,
       hasArt,
       isSky,
       isSharing: isShareOpen,

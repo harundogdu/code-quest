@@ -41,7 +41,7 @@ export const THEME = {
   swatch: { ink: '#4A5068', forest: '#3F7A5A', plum: '#7A4F8C', cocoa: '#8A6244', navy: '#3F6FA8' },
   ctx: { warnAt: 70, dangerAt: 90 }, // percent of the context window
   // The room is drawn on a 720 x 165 canvas and shown at the slot's width, at most `maxPx` tall.
-  room: { width: 720, height: 165, maxPx: 150 },
+  room: { width: 720, height: 165, maxPx: 165 },
   // px a band may take before the panel scrolls, one text row, and what the host adds around it (the caption row and padding).
   band: { budget: 300, row: 18, chrome: 28 },
   // One cell across, as the host lays out a 13 px band: the slot's width in px is `bodyColumns` times this.
@@ -55,7 +55,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.20.0'
+export const VERSION = '0.21.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with

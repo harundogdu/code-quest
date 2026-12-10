@@ -1263,9 +1263,9 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const full = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const strip = await roomOf(full)
-  // 90 columns are 675 px: past what the 150 px cap allows, so the picture is wider than the canvas and runs on to both sides.
-  expect(strip?.props.height).toBe(150)
-  expect(String(strip?.props.source)).toContain('viewBox="-11.25 0 742.50 165" width="675" height="150" preserveAspectRatio="xMidYMid slice"')
+  // 90 columns are 675 px: the canvas at that width is 154.7 px, cut to whole px, so the picture is a sliver wider than the canvas.
+  expect(strip?.props.height).toBe(154)
+  expect(String(strip?.props.source)).toContain('viewBox="-1.61 0 723.21 165" width="675" height="154" preserveAspectRatio="xMidYMid slice"')
   // The face on now is drawn at rest too, so a held frame never shows a faceless companion.
   expect(String(strip?.props.source)).toMatch(/\.f-idle\{opacity:1;/)
   // An open tab takes the strip's place, and pressing the open tab again keeps it open.
@@ -1279,7 +1279,7 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
 
   // Room is the header and the strip: no tabs, no pickers.
   await full.press({ key: 'collapse-room' })
-  expect(String((await roomOf(full))?.props.source)).toContain('viewBox="-11.25 0 742.50 165" width="675" height="150"')
+  expect(String((await roomOf(full))?.props.source)).toContain('viewBox="-1.61 0 723.21 165" width="675" height="154"')
   expect(await full.find({ type: 'Button', key: 'tab-room' })).toBeUndefined()
   expect(await full.find({ type: 'Button', key: 'decor-part-wall' })).toBeUndefined()
   expect(await full.find({ type: 'Text', text: /^\s*Lv 3\s*$/ })).toBeDefined()
@@ -1522,7 +1522,7 @@ test('the context pill is off until asked, shows the percent on a wide band, and
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const wide = (columns: number) => $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
-  const ctx = /^\s*ctx \d+%\s*$/
+  const ctx = /^\s*ctx \d+%( · \d+k? tok)?\s*$/
   const off = await wide(120)
   expect(await off.find({ type: 'Text', text: ctx })).toBeUndefined()
   await off.unmount()
@@ -1530,12 +1530,12 @@ test('the context pill is off until asked, shows the percent on a wide band, and
   expect((await $.command.run(typed('ctx on'))).text).toContain('on')
   expect(written).toContain('ctx=true')
   const on120 = await wide(120)
-  expect((await on120.find({ type: 'Text', text: ctx }))?.text).toBe(' ctx 24% ')
+  expect((await on120.find({ type: 'Text', text: ctx }))?.text).toBe(' ctx 24% · 48k tok ')
   await on120.unmount()
   // The pill wraps with the rest of the header at any width; it is never the part left out.
   for (const columns of [48, 90]) {
     const narrow = await wide(columns)
-    expect((await narrow.find({ type: 'Text', text: ctx }))?.text, `${columns} columns`).toBe(' ctx 24% ')
+    expect((await narrow.find({ type: 'Text', text: ctx }))?.text, `${columns} columns`).toBe(' ctx 24% · 48k tok ')
     await narrow.unmount()
   }
 
@@ -2235,7 +2235,7 @@ test('the header wraps the title, the streak, the context, the XP figures and th
     expect(texts, at).toContain('Sprout is typing')
     expect(texts.some(text => /^\s*🔥 2-day streak ·\s*$/.test(text)), at).toBe(true)
     expect(texts, at).toContain('combo 4 ')
-    expect(texts, at).toContain(' ctx 24% ')
+    expect(texts.some(text => /^ ctx 24%( · 48k tok)? $/.test(text)), at).toBe(true)
     expect(texts.some(text => /^\d+\/350 to Lv 7$/.test(text)), at).toBe(true)
     expect(texts.some(text => /^\s*● (Working|Coding)\s*$/.test(text)), at).toBe(true)
     // The bar and the height switch are there too: the labels from 40 columns, the glyphs under it.
@@ -2577,53 +2577,53 @@ test('the room in characters is four rows of sixteen cells for every stage, stat
 
 // ---------------------------------------------------------------- Phase 2b: companions and views
 
-// What 0.20.0 draws for each of the states in `golden.ts`, in UTC: the room drawn on the reference's canvas. The default
+// What 0.21.0 draws for each of the states in `golden.ts`, in UTC: the room drawn on the reference's canvas. The default
 // companion and view must give these again, so a new species or view can never alter an existing room. The podium and the
 // share card are the 0.17.0 ones, untouched.
-const DRAWN_BY_0_20: Record<string, string> = {
-  'lv1 h3': '51a7b6d5',
-  'lv4 h3': '397a7284',
-  'lv5 h3': 'ce8798cd',
-  'lv12 h3': '37df191c',
-  'lv21 h3': '664ad546',
-  'lv30 h3': '5277e44b',
-  'lv1 h9': '51a7b6d5',
-  'lv4 h9': '397a7284',
-  'lv5 h9': 'ce8798cd',
-  'lv12 h9': '37df191c',
-  'lv21 h9': '664ad546',
-  'lv30 h9': '5277e44b',
-  'lv1 h14': '51a7b6d5',
-  'lv4 h14': '397a7284',
-  'lv5 h14': 'ce8798cd',
-  'lv12 h14': '37df191c',
-  'lv21 h14': '664ad546',
-  'lv30 h14': '5277e44b',
-  'lv1 h20': '51a7b6d5',
-  'lv4 h20': '397a7284',
-  'lv5 h20': 'ce8798cd',
-  'lv12 h20': '37df191c',
-  'lv21 h20': '664ad546',
-  'lv30 h20': '5277e44b',
-  'coding': '9476cc52',
-  'testing': '3fc71d67',
-  'done': '4ef2add7',
-  'sad': '74463696',
-  'waiting': 'fe23aae8',
-  'calm': '3e39a482',
-  'ring': '6f97985e',
-  'wide': 'f93f4102',
-  'wide night winter': 'e08f55d0',
-  'asleep': '02c96c13',
-  'helpers': '1eb80dc5',
-  'visitor robin': '9731306a',
-  'visitor snail': '2e9a4da5',
-  'visitor hedgehog': 'da098174',
-  'visitor butterfly': 'e88622bf',
-  'dual paper cat': '5841f678',
-  'crt neon fish': 'a3fc880a',
-  'holo lava': '692f9e3d',
-  'monitor candle': 'cf6fad7d',
+const DRAWN_BY_0_21: Record<string, string> = {
+  'lv1 h3': 'bb5a9cd5',
+  'lv4 h3': 'a32d5884',
+  'lv5 h3': 'f4da13e3',
+  'lv12 h3': '649b7438',
+  'lv21 h3': '86b25240',
+  'lv30 h3': 'ec2d9b41',
+  'lv1 h9': 'bb5a9cd5',
+  'lv4 h9': 'a32d5884',
+  'lv5 h9': 'f4da13e3',
+  'lv12 h9': '649b7438',
+  'lv21 h9': '86b25240',
+  'lv30 h9': 'ec2d9b41',
+  'lv1 h14': 'bb5a9cd5',
+  'lv4 h14': 'a32d5884',
+  'lv5 h14': 'f4da13e3',
+  'lv12 h14': '649b7438',
+  'lv21 h14': '86b25240',
+  'lv30 h14': 'ec2d9b41',
+  'lv1 h20': 'bb5a9cd5',
+  'lv4 h20': 'a32d5884',
+  'lv5 h20': 'f4da13e3',
+  'lv12 h20': '649b7438',
+  'lv21 h20': '86b25240',
+  'lv30 h20': 'ec2d9b41',
+  'coding': '34d88bde',
+  'testing': '8921eec9',
+  'done': '81af941b',
+  'sad': '47601bde',
+  'waiting': 'd863bbd6',
+  'calm': '4ed968e8',
+  'ring': '740b6bac',
+  'wide': 'f2e4d745',
+  'wide night winter': '6db13fed',
+  'asleep': '7ed03fa9',
+  'helpers': 'c7f623c5',
+  'visitor robin': '072e4f8e',
+  'visitor snail': '091a7419',
+  'visitor hedgehog': '37f5e420',
+  'visitor butterfly': 'ea7baf93',
+  'dual paper cat': 'e86ec75e',
+  'crt neon fish': '0146f494',
+  'holo lava': 'f9b2e4f1',
+  'monitor candle': '81456473',
   'podium three': 'a8d839ce',
   'podium alone': 'db54e560',
   'podium plain': 'cc6734c0',
@@ -2632,7 +2632,7 @@ const DRAWN_BY_0_20: Record<string, string> = {
   'card egg': '6de8867c',
 }
 
-test('with the classic companion and the hills, every room is what 0.20.0 draws, and the podium and the share card are what 0.17.0 drew', () => {
+test('with the classic companion and the hills, every room is what 0.21.0 draws, and the podium and the share card are what 0.17.0 drew', () => {
   const seen: Record<string, string> = {}
   for (const [name, nook, part] of GOLDEN) {
     seen[name] = hashOf(steadyOf(nookSvg({ ...nook, decor: { ...DEFAULT_DECOR, ...part } })))
@@ -2643,18 +2643,18 @@ test('with the classic companion and the hills, every room is what 0.20.0 draws,
   for (const [name, card] of CARDS) {
     seen[name] = hashOf(shareCardSvg(card))
   }
-  expect(seen).toEqual(DRAWN_BY_0_20)
+  expect(seen).toEqual(DRAWN_BY_0_21)
   // Naming the defaults is the same as leaving the new slots out.
   expect(shareCardSvg({ ...CARDS[0]![1], species: 'classic' })).toBe(shareCardSvg(CARDS[0]![1]))
 })
 
-test('the room is the reference\'s canvas at the slot\'s width, at most 150 px tall, and nothing of the canvas is cut below the cap', () => {
+test('the room is the reference\'s canvas at the slot\'s width, at most 165 px tall, and nothing of the canvas is cut below the cap', () => {
   const sizes = [48, 55, 61, 90, 101, 120].map(columns => roomSizeOf(columns * THEME.px.cell))
-  expect(sizes.map(size => size.height)).toEqual([82, 94, 104, 150, 150, 150])
+  expect(sizes.map(size => size.height)).toEqual([82, 94, 104, 154, 165, 165])
   // Below the cap the whole 720-unit canvas is in the picture; past it the wall, the seams, the floor and the string run
   // on to both sides, so the picture is wider than the canvas and its objects stay where they were.
   expect(sizes.slice(0, 3).every(size => size.span < 727 && size.span >= 720)).toBe(true)
-  expect(sizes.slice(3).map(size => Math.round(size.span))).toEqual([743, 834, 990])
+  expect(sizes.slice(3).map(size => Math.round(size.span))).toEqual([723, 758, 900])
   const at = new Date(2026, 5, 12, 14, 0)
   for (const [columns, size] of [48, 55, 61, 90, 101, 120].map((c, i) => [c, sizes[i]] as const)) {
     const source = roomAt(at, 6, { width: columns * THEME.px.cell })
