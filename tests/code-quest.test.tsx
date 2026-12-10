@@ -2234,6 +2234,31 @@ test('a stored day years ahead, from a wrong clock once, does not freeze the str
   expect((await $.command.run(typed(''))).text).toContain('Streak: 1 days')
 })
 
+test('work done before midnight in a turn that ends after it is the old day’s, not the new one’s', async ($, on) => {
+  engine(on)
+  on('ui.copy', () => ({ value: { isCopied: false, reason: 'no-clipboard' as const } }))
+  const { rows } = keepStore(on, { profile: { xp: 0, day: '2026-12-08', streak: 3, bestStreak: 3, badges: [] } })
+  const clock = mock.clock(on, { now: new Date(2026, 11, 8, 23, 58).getTime() })
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  for (let i = 0; i < 3; i += 1) {
+    await $.tool.call({ tool: 'Bash', command: 'yarn test' })
+  }
+  await clock.set(new Date(2026, 11, 9, 0, 3).getTime())
+  await $.tool.call({ tool: 'Edit', file_path: '/a.ts', old_string: 'a', new_string: 'b' })
+  await $.turn.complete(answered('t1'))
+  // The new day has the edit and the turn; the three test runs stay with the day they were run on.
+  expect((await $.command.run(typed('card'))).text).not.toContain('test run')
+  const saved = rows.get('profile') as { day: string; today: { tests: number; edits: number }; counts: { tests: number }; streak: number }
+  expect(saved.day).toBe('2026-12-09')
+  expect(saved.today.tests).toBe(0)
+  expect(saved.today.edits).toBe(1)
+  expect(saved.counts.tests).toBe(3)
+  // The stored day was already the 8th, so the 9th carries the streak on by one.
+  expect(saved.streak).toBe(4)
+})
+
 // ---------------------------------------------------------------- Phase 2: the room reacts
 
 const sourceOf = async (band: Drawn) => String((await roomOf(band))?.props.source)

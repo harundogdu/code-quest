@@ -905,13 +905,14 @@ const commitProfile = async (
   return null
 }
 
-const flush = ($: EngineInterface) =>
+// `at` is when the pending work was done, where that is not now.
+const flush = ($: EngineInterface, at?: number) =>
   exclusive(async () => {
     const taken = (await read($, game)).live.pending
     if (isEmptyGain(taken)) {
       return
     }
-    const now = await $.clock.now()
+    const now = at ?? (await $.clock.now())
     const box = { spent: 0 }
     const saved = await commitProfile(
       $,
@@ -930,6 +931,15 @@ const flush = ($: EngineInterface) =>
       await announceRest($, box.spent, saved.streak)
     }
   })
+
+// Work done before midnight is that day's: a turn that runs past it saves what it had to the old day before the new
+// day's first step is counted. Pending work only gathers within a turn, and each step moves `activeAt` on.
+const keepTheDay = async ($: EngineInterface, now: number) => {
+  const { live } = await read($, game)
+  if (!isEmptyGain(live.pending) && live.activeAt > 0 && dayKey(live.activeAt) !== dayKey(now)) {
+    await flush($, live.activeAt)
+  }
+}
 
 // `Done` lasts a few seconds after an answered turn. Nothing else redraws the band when they pass, so one
 // timer, re-armed by each answer, brings it back to `Idle`.
@@ -1223,6 +1233,7 @@ const leave = async ($: EngineInterface): Promise<string> => {
 const finishTurn = async ($: EngineInterface, e: TurnCompleteInput) => {
   if (e.reason === 'answer' && !e.isAborted) {
     const now = await $.clock.now()
+    await keepTheDay($, now)
     await settle($, g => settleTurn(g, now))
   }
   const tally = (await read($, game)).live.turn
@@ -2302,6 +2313,7 @@ export const register: Register = on => {
         milestones,
         now: await $.clock.now(),
       }
+      await keepTheDay($, outcome.now)
       await settle($, g => settleTool(g, outcome))
       // A subagent's steps refresh the strip now and then; the main loop's Agent call at once,
       // as a background agent has just started and a foreground one has just finished.
