@@ -782,22 +782,51 @@ const nextLineOf = (v: View) => {
   return progress[2] === 'calls' ? `Next: ${badge.name}, best run ${progress[0]} of ${progress[1]} calls` : `Next: ${badge.name}, ${left} more ${progress[2]}`
 }
 
-// The header's first row, the tabs and the filter row come before the wall, each one text row. The header's second row
-// is on top of the budget, which was set with it there; the rows it wraps onto where the slot is narrow come out of it.
-const WALL_FIXED_ROWS = 3
 // The Relics filter's counts and the Next line need cells the filter row only has on a roomy band.
 const FILTER_COUNTS_COLUMNS = 72
 
+// The steps the band folds in, in order, until it fits the window: 0 as designed, 1 the agents on one row, 2 the header
+// on one row, 3 the room below its floor, 4 the open tab as one row.
+const TIGHT_ROOM_STEP = 3
+const SUMMARY_STEP = 4
+
+// What a drawn tree takes in height where there are pictures, by the band's ruler: a row for a line of text or a control,
+// a picture at its own height, a frame one row more; a row of children as tall as the tallest, a column the sum. The
+// band measures itself with it, so whatever it plans it is held to the window it is drawn in.
+const drawnHeight = (node: unknown): number => {
+  if (Array.isArray(node)) {
+    return node.reduce((sum: number, child) => sum + drawnHeight(child), 0)
+  }
+  if (typeof node !== 'object' || node === null) {
+    return 0
+  }
+  const { type, props = {}, children = [] } = node as { type?: string; props?: Record<string, unknown>; children?: unknown[] }
+  if (type === 'Svg') {
+    return Number(props.height ?? 0)
+  }
+  if (type !== 'Box') {
+    return THEME.band.row
+  }
+  const kids = children.flat(Infinity).filter(child => typeof child === 'object' && child !== null)
+  const heights = kids.map(drawnHeight)
+  const inner = props.flexDirection === 'row' ? Math.max(0, ...heights) : heights.reduce((sum, h) => sum + h, 0)
+
+  return inner + (props.borderStyle === undefined ? 0 : THEME.band.row)
+}
+
 type WallPlan = { columns: number; shown: WallItem[]; hidden: number; hasBook: boolean; hasRelics: boolean }
 
-// Fits the wall under the band's height, host chrome included: every medal when they fit, otherwise the closest rows and a "more" chip. What is
-// left over takes the sky book line, then the keepsake strip, which is the first thing to fold behind the Relics filter.
-// `strayRows` are the text rows the band stacks around the tab (a waiting prompt, the agents at work, a note): the wall gives way to them.
-const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilter, strayRows: number, budget: number): WallPlan => {
+// Fits the wall under `panelPx`, the height the tab body may take: every medal when they fit, otherwise the closest rows and a "more"
+// chip. What is left over takes the sky book line, then the keepsake strip, which is the first thing to fold behind the Relics filter.
+// The filter row above the wall is one text row; one row of medals stays whatever the height, as a wall of none would slice the list.
+const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilter, panelPx: number): WallPlan => {
   const columns = wallColumns(slotPx)
-  const { chrome, row: textRow } = THEME.band
-  const room = budget - 1 - chrome - (WALL_FIXED_ROWS + strayRows) * textRow
-  // One row stays whatever the strays take: a wall of none would slice the list from the end.
+  const { row: textRow } = THEME.band
+  const room = panelPx - textRow
+  // The Relics filter's shelf is the keepsakes with their names, whatever the height: the names are what it is for.
+  if (filter === 'relics') {
+    return { columns, shown: [], hidden: 0, hasBook: room - relicsSvg([], slotPx, true).height >= textRow, hasRelics: false }
+  }
   const rows = Math.min(Math.ceil(items.length / columns), Math.max(1, Math.floor(room / THEME.badgeWall.row)))
   const slots = rows * columns
   const isCut = items.length > slots
@@ -814,48 +843,40 @@ const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilte
   }
 }
 
-// Over Ranks, the band's header, the tabs and the period row are text rows the panel always has.
-const RANKS_FIXED_ROWS = 3
-// The header's rows on a slot wide enough for the level, the title and the pills to share one.
-const HEADER_WIDE_ROWS = 2
 // The install row sits in a round frame: its line and the frame's two edges.
 const INSTALL_ROWS = 2
 
-type RanksPlan = { isPicture: boolean; hasInstall: boolean; listRows: number }
+type RanksPlan = { isPicture: boolean; isZoomed: boolean; zoom: number; hasInstall: boolean; listRows: number }
 
-// Fits the ranks under the band's height as planWall fits the wall: the podium and the install row as they are where
-// they fit, then the podium without the install row, then the places as a text list, as many of them as the height
-// holds with a row kept for where you stand. `strayRows` as in planWall.
-const planRanks = (slotPx: number, strayRows: number, budget: number): RanksPlan => {
-  const { chrome, row: textRow } = THEME.band
-  const room = budget - 1 - chrome - (RANKS_FIXED_ROWS + strayRows) * textRow
-  const isZoomed = slotPx >= PODIUM_ZOOM_PX
-  const hasRight = isZoomed && slotPx >= PODIUM_SIDE_PX
+// Fits the ranks under `panelPx`, less the period row where it is in the panel: the zoomed podium where the slot is wide and
+// it fits, then the podium at its own size with its places as text, then the places as a text list, as many of them as the height
+// holds with a row kept for where you stand. The install row goes where it fits after what is drawn.
+const planRanks = (slotPx: number, panelPx: number): RanksPlan => {
+  const { row: textRow } = THEME.band
+  const canZoom = slotPx >= PODIUM_ZOOM_PX
+  const hasRight = canZoom && slotPx >= PODIUM_SIDE_PX
   // Without a column beside it, the podium has its places under it: one under a zoomed one, a few and you under a small one.
-  const below = hasRight ? 0 : isZoomed ? PODIUM_LIST_BELOW : PODIUM_LIST_NARROW + 1
-  const picture = Math.round(THEME.podium.height * (isZoomed ? THEME.podium.zoom : 1)) + below * textRow
+  const below = (hasRight ? 0 : PODIUM_LIST_BELOW) * textRow
+  // The zoom gives way to the height down to where its labels would read under 11 px.
+  const zoom = Math.min(THEME.podium.zoom, (panelPx - below) / THEME.podium.height)
+  const zoomed = Math.round(THEME.podium.height * zoom) + below
+  // An unlabeled podium has its names as text: beside it where the slot has the width, under it where it has not.
+  const small = THEME.podium.height + (slotPx >= PODIUM_SMALL_SIDE_PX ? 0 : (PODIUM_LIST_NARROW + 1) * textRow)
   const install = INSTALL_ROWS * textRow
-  if (picture + install <= room) {
-    return { isPicture: true, hasInstall: true, listRows: RANK_ROWS }
+  if (canZoom && zoom >= PODIUM_LABEL_ZOOM) {
+    return { isPicture: true, isZoomed: true, zoom, hasInstall: zoomed + install <= panelPx, listRows: RANK_ROWS }
   }
-  if (picture <= room) {
-    return { isPicture: true, hasInstall: false, listRows: RANK_ROWS }
+  if (small <= panelPx) {
+    return { isPicture: true, isZoomed: false, zoom: 1, hasInstall: small + install <= panelPx, listRows: RANK_ROWS }
   }
-  // One place stays whatever the strays take, as one row of the wall does.
-  const listRows = Math.min(RANK_ROWS, Math.max(1, Math.floor(room / textRow) - 1))
+  // One place stays whatever the height, as one row of the wall does.
+  const listRows = Math.min(RANK_ROWS, Math.max(1, Math.floor(panelPx / textRow) - 1))
 
-  return { isPicture: false, hasInstall: (listRows + 1) * textRow + install <= room, listRows }
+  return { isPicture: false, isZoomed: false, zoom: 1, hasInstall: (listRows + 1) * textRow + install <= panelPx, listRows }
 }
 
-// Over the share panel, the band's header and the panel's own row of buttons, and the tabs where Full has them.
-const SHARE_FIXED_ROWS = 2
-
-// Whether the share card's picture fits under the band's height; where it does not, the card's text lines stand for it.
-const shareFits = (cardHeight: number, hasTabs: boolean, strayRows: number, budget: number): boolean => {
-  const { chrome, row: textRow } = THEME.band
-
-  return cardHeight <= budget - 1 - chrome - (SHARE_FIXED_ROWS + (hasTabs ? 1 : 0) + strayRows) * textRow
-}
+// Whether the share card's picture fits under `panelPx` with the panel's own row of buttons; where it does not, the card's text lines stand for it.
+const shareFits = (cardHeight: number, panelPx: number): boolean => cardHeight <= panelPx - THEME.band.row
 
 // ---------------------------------------------------------------- engine glue
 
@@ -1626,6 +1647,9 @@ const pressCopyRoom = async ($: EngineInterface, surface: RenderSurface) => {
 
 // Every surface calls the companion's part Avatar, as the reference's panel does.
 const PART_LABEL: Partial<Record<Slot, string>> = { species: 'Avatar' }
+const COPY_ROOM_LABEL = 'Copy room code'
+// A friend's visit shows one row with the way home, in a frame that takes a second row.
+const GUEST_ROWS = 2
 
 const optionName = (slot: Slot, id: string) => DECOR.find(entry => entry.slot === slot)?.options.find(option => option.id === id)?.name ?? id
 
@@ -1759,10 +1783,14 @@ const refreshCrew = async ($: EngineInterface, isForced = false) => {
 const MEDALS = ['🥇', '🥈', '🥉']
 const INSTALL_LINE = '/plugin install code-quest --marketplace harundogdu/code-quest'
 const RANK_ROWS = 5
-// Beside the podium, the places after the first three: as many as the podium is tall.
-const PODIUM_LIST = 4
+// The fewest cells a name in a rank row keeps.
+const RANK_NAME_CELLS = 6
+// Beside the podium, the places after the first three: as many rows as the podium is tall, you among them.
+const PODIUM_LIST = Math.floor(Math.round(THEME.podium.height * THEME.podium.zoom) / THEME.band.row)
 // The podium shows at its zoom from this slot width; narrower, it is drawn without its labels and the names are listed.
 const PODIUM_ZOOM_PX = Math.round(THEME.podium.width * THEME.podium.zoom)
+// The podium's smallest label is 8 units, and no drawn text goes under 11 px: the least zoom that still labels it.
+const PODIUM_LABEL_ZOOM = 11 / 8
 // With room beside the podium, its two side columns go on one row with it; with less, only the right one; with
 // less still, none. Decided from the slot, not left to wrapping, which a row of the band's height test cannot see.
 const PODIUM_SIDES_PX = PODIUM_ZOOM_PX + 280
@@ -1772,6 +1800,8 @@ const PODIUM_LIST_NARROW = 3
 // The share panel lists its card as text beside the picture from this much more width.
 const SHARE_TEXT_PX = 220
 const PODIUM_SIDE_PX = PODIUM_ZOOM_PX + 120
+// The unlabeled podium has its names beside it from this slot width, so it needs no rows under it.
+const PODIUM_SMALL_SIDE_PX = THEME.podium.width + 120
 
 // ---------------------------------------------------------------- the header, the tabs and the one row
 
@@ -1790,6 +1820,11 @@ const BAR_MIN_PX = 48
 // In the 1-Line height the bar is the facts' companion, not the row's filler.
 const BAR_LINE_MAX_PX = 160
 const BAR_HEIGHT = 8
+// A quest's bar in the Quests tab: thin, so the row stays one row, and wide enough to read a third from a half.
+const QUEST_BAR_PX = 96
+const QUEST_BAR_HEIGHT = 6
+// The fresh chest's three lines and the frame round them; the last line is the first to go where the band's window has no room for it.
+const CHEST_FRESH_ROWS = 4
 
 type Ui = Pick<Elements[RenderSurface], 'Box' | 'Button' | 'Text'>
 
@@ -1853,8 +1888,10 @@ type BandInput = {
   /** The emoji before the level: the egg's, or the chosen species'. */
   stageGlyph: string
   state: AgentState
-  /** The terminal's Room tab carries its Customize button at the tab row's end; the band's parts are always shown. */
+  /** The Room tab carries its Customize button at the tab row's end: the parts and the room code show only while it is on. */
   tabEnd: RenderElement | null
+  /** The Ranks tab's period buttons, at the tab row's end where it holds them on one row; otherwise the panel's own row has them. */
+  period: { value: Period; onPress: (period: Period) => () => Promise<void> } | null
   v: View
   /** The way into a friend's room, at the end of the tab row while the Room tab is open; the parts row has no room for it. */
   visit: { isAsking: boolean; onPress: () => Promise<void> } | null
@@ -1864,7 +1901,7 @@ type BandInput = {
 const stageGlyphOf = (stage: Stage['name'], species: string) =>
   stage === 'Egg' ? THEME.stage.Egg : (THEME.species[species as keyof typeof THEME.species] ?? THEME.stage[stage])
 
-const tabLabels = (b: BandInput, hasCounts = true) =>
+const tabLabels = (b: Pick<BandInput, 'owned' | 'ready' | 'v'>, hasCounts = true) =>
   [
     ['room', 'Room'],
     ['quests', `Quests${hasCounts ? ` ${b.v.quests.filter(quest => quest.isClaimed).length}/${QUESTS_A_DAY}` : ''}${b.ready.length > 0 ? ' ●' : ''}`],
@@ -2157,9 +2194,11 @@ const miniRow = (ui: Ui, b: BandInput) => {
 // shows only where it fits, so the row never wraps because of it. The band in an editor has no version in its tab row.
 type TabsFit = { hasCounts: boolean; hasVersion: boolean }
 const VERSION_LABEL = `code-quest v${VERSION}`
+const CUSTOMIZE_LABEL = 'Customize'
 const CUSTOMIZE_CELLS = 15
+type TabFacts = Pick<BandInput, 'owned' | 'ready' | 'v'>
 // A Button is its label in `[ ]`; the spacer between the Buttons and what follows costs a gap on each side.
-const tabsSpan = (b: BandInput, isCounted: boolean) =>
+const tabsSpan = (b: TabFacts, isCounted: boolean) =>
   tabLabels(b, isCounted).reduce((sum, [, label]) => sum + cellsOf(label) + BUTTON_PAD_CELLS, 0) + tabLabels(b).length - 1
 const tabsFitOf = (b: BandInput): TabsFit => {
   const hasCounts = tabsSpan(b, true) + (b.tabEnd === null ? 0 : CUSTOMIZE_CELLS + 2) <= b.columns
@@ -2167,33 +2206,116 @@ const tabsFitOf = (b: BandInput): TabsFit => {
   return { hasCounts, hasVersion: b.tabEnd === null && b.columns >= ROOMY_COLUMNS && tabsSpan(b, hasCounts) + 2 + cellsOf(VERSION_LABEL) <= b.columns }
 }
 
-// The way into a friend's room says "Visit a friend" where the tab row holds it beside the tabs, and "Visit" where it
-// would only wrap onto a row of its own; "Cancel visit" while the code field is open.
+// A row of Buttons that wraps, laid out from the cells each takes: the units go onto the same row while they fit, one cell
+// apart, and every row is a Box of its own, so the planners and the tests count the rows the host draws, as the header's
+// are. The unit at `endFrom` and those after it are pushed to the end of the row the first of them lands on.
+const wrapRows = (ui: Ui, key: string, units: readonly Unit[], endFrom: number, room: number) => {
+  const packed: Unit[][] = []
+  let used = 0
+  for (const unit of units) {
+    const last = packed[packed.length - 1]
+    if (last !== undefined && used + 1 + unit.cells <= room) {
+      last.push(unit)
+      used += 1 + unit.cells
+    } else {
+      packed.push([unit])
+      used = unit.cells
+    }
+  }
+  let index = 0
+  const rows = packed.map((row, i) => (
+    <ui.Box key={packed.length === 1 ? key : `${key}-${i}`} flexDirection="row" alignItems="center" gap={1}>
+      {row.map(unit => {
+        index += 1
+
+        return index - 1 === endFrom ? [<ui.Box key={`${key}-spacer`} flexGrow={1} />, unit.el] : unit.el
+      })}
+    </ui.Box>
+  ))
+
+  return {
+    rows: rows.length,
+    el: rows.length === 1 ? rows[0] : (
+      <ui.Box key={key} flexDirection="column" rowGap="sm">
+        {rows}
+      </ui.Box>
+    ),
+  }
+}
+
+// The Ranks tab's two period buttons, in the tab row or in the panel's first row.
+const PERIODS = [
+  ['week', 'This week'],
+  ['all', 'All time'],
+] as const
+const PERIOD_CELLS = spanOf(PERIODS.map(([, label]) => ({ cells: buttonCells(label) })))
+const periodFitsTabs = (b: TabFacts & Pick<BandInput, 'columns'>) => tabsSpan(b, true) + 1 + PERIOD_CELLS <= b.columns - EDGE_CELLS
+
+const periodButtons = (ui: Ui, value: Period, onPress: (period: Period) => () => Promise<void>) =>
+  PERIODS.map(([id, label]) => <ui.Button key={`period-${id}`} label={label} dimColor={value !== id} onPress={onPress(id)} />)
+
+// The way into a friend's room says "Visit a friend" where the tab row holds it beside the tabs and Customize, and "Visit"
+// where it would only wrap onto a row of its own; "Cancel visit" while the code field is open.
 const VISIT_LABEL = 'Visit a friend'
 const visitLabelOf = (b: BandInput) =>
   b.visit?.isAsking === true
     ? 'Cancel visit'
-    : tabsSpan(b, true) + 1 + buttonCells(VISIT_LABEL) <= b.columns - EDGE_CELLS
+    : tabsSpan(b, true) + (b.tabEnd === null ? 0 : 1 + buttonCells(CUSTOMIZE_LABEL)) + 1 + buttonCells(VISIT_LABEL) <= b.columns - EDGE_CELLS
       ? VISIT_LABEL
       : 'Visit'
 
-const tabsRow = (ui: Ui, b: BandInput, fit?: TabsFit) => (
-  <ui.Box key="tabs" flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-    {tabLabels(b, fit?.hasCounts).map(([id, label]) => (
-      <ui.Button key={`tab-${id}`} label={label} dimColor={b.open !== id} onPress={b.acts.tab(id)} />
-    ))}
-    <ui.Box flexGrow={1} />
-    {b.tabEnd}
-    {fit?.hasVersion === true && (
-      <ui.Text mono dimColor>
-        {VERSION_LABEL}
-      </ui.Text>
-    )}
-    {b.visit !== null && (
-      <ui.Button key="visit-open" label={visitLabelOf(b)} dimColor onPress={b.visit.onPress} />
-    )}
-  </ui.Box>
-)
+// The tab row and the rows it takes. In the editors it is packed from the cells: the tabs, then what sits at the end of the
+// row. The terminal has one row for it, which `fit` has already made to hold.
+const tabsLayout = (ui: Ui, b: BandInput, fit?: TabsFit) => {
+  const tabs: Unit[] = tabLabels(b, fit?.hasCounts).map(([id, label]) => ({
+    cells: buttonCells(label),
+    el: <ui.Button key={`tab-${id}`} label={label} dimColor={b.open !== id} onPress={b.acts.tab(id)} />,
+  }))
+  const end: Unit[] = [
+    ...(b.period === null
+      ? []
+      : [
+          {
+            cells: PERIOD_CELLS,
+            el: (
+              <ui.Box key="period" flexDirection="row" alignItems="center" gap={1}>
+                {periodButtons(ui, b.period.value, b.period.onPress)}
+              </ui.Box>
+            ),
+          },
+        ]),
+    ...(b.tabEnd === null ? [] : [{ cells: buttonCells(CUSTOMIZE_LABEL), el: b.tabEnd }]),
+    ...(fit?.hasVersion === true
+      ? [
+          {
+            cells: cellsOf(VERSION_LABEL),
+            el: (
+              <ui.Text key="version" mono dimColor>
+                {VERSION_LABEL}
+              </ui.Text>
+            ),
+          },
+        ]
+      : []),
+    ...(b.visit === null ? [] : [{ cells: buttonCells(visitLabelOf(b)), el: <ui.Button key="visit-open" label={visitLabelOf(b)} dimColor onPress={b.visit.onPress} /> }]),
+  ]
+  if (!b.hasArt) {
+    return {
+      rows: 1,
+      el: (
+        <ui.Box key="tabs" flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
+          {tabs.map(unit => unit.el)}
+          <ui.Box flexGrow={1} />
+          {end.map(unit => unit.el)}
+        </ui.Box>
+      ),
+    }
+  }
+
+  return wrapRows(ui, 'tabs', [...tabs, ...end], tabs.length, b.columns - EDGE_CELLS)
+}
+
+const tabsRow = (ui: Ui, b: BandInput, fit?: TabsFit) => tabsLayout(ui, b, fit).el
 
 // ---------------------------------------------------------------- the terminal's rows
 
@@ -2546,14 +2668,14 @@ export const register: Register = on => {
     // While the share panel is up no tab is the open one: the panel is in the tab body's place.
     const open: Tab = mode !== 'full' || isShareOpen ? 'none' : shownTab === 'none' ? (hasArt ? 'room' : 'none') : shownTab
     const showsScene = hasArt && !isShareOpen && (mode === 'room' || (mode === 'full' && (open === 'room' || guest !== null)))
-    // The ranks and the share panel say a note in a row of their own, so a copy's "on the clipboard" costs no height.
-    const isNoteInPanel = hasArt && guest === null && (isShareOpen || (open === 'ranks' && joined !== null))
-    // The text rows the band stacks around the open tab: a waiting prompt, the agents at work, a note under the band.
-    const strayRows = (waitedOn === '' ? 0 : 1) + crewRows + (said === '' || isNoteInPanel ? 0 : 1)
+    const shownBoard = open === 'ranks' ? await read($, board) : null
+    // The period buttons sit at the end of the tab row when it holds them on one row; if not, the panel's first row has them.
+    const isPeriodInTabs =
+      hasArt && mode === 'full' && guest === null && open === 'ranks' && joined !== null && periodFitsTabs({ columns: e.props.bodyColumns, owned, ready, v })
     // The room is drawn for the slot's width, so its sides and its height follow the panel.
     const roomPx = e.props.bodyColumns * THEME.px.cell
     // A friend's room is shown as it stands at rest, every lantern lit for the visit.
-    const scene = !showsScene ? '' : guest !== null ? sceneOf({
+    const sceneAt = (maxPx: number) => !showsScene ? '' : guest !== null ? sceneOf({
       level: guest.level,
       now,
       isWorking: false,
@@ -2571,6 +2693,7 @@ export const register: Register = on => {
       visitor: guestOnSill?.id ?? null,
       isCalm: calm,
       width: roomPx,
+      maxPx,
     }) : sceneOf({
       level: v.level,
       now,
@@ -2594,6 +2717,7 @@ export const register: Register = on => {
       // Only while the ring is drawn: afterwards it is gone from the source, and so from the scene's key.
       levelUpAt: lastLevelUp > 0 && now - lastLevelUp < RING_MS ? lastLevelUp : undefined,
       width: roomPx,
+      maxPx,
     })
 
     // The band has little height in an editor, so every panel is a handful of one-line rows.
@@ -2648,11 +2772,12 @@ export const register: Register = on => {
       stage,
       stageGlyph: stageGlyphOf(stage.name, room.species),
       state,
+      period: isPeriodInTabs ? { value: shownBoard?.period ?? 'week', onPress: wanted => guarded($, () => loadBoard($, wanted)) } : null,
       tabEnd:
-        !hasArt && mode === 'full' && open === 'room' && guest === null ? (
+        mode === 'full' && open === 'room' && guest === null ? (
           <Button
             key="customize"
-            label={isCustomOpen ? 'Done' : 'Customize'}
+            label={isCustomOpen ? 'Done' : CUSTOMIZE_LABEL}
             dimColor={!isCustomOpen}
             onPress={guarded($, () => update($, isCustomizing, was => !was))}
           />
@@ -2664,475 +2789,571 @@ export const register: Register = on => {
           : null,
     }
 
-    // The header wraps onto more rows where the slot is narrow, and they share the band's height with the rest: a
-    // panel that fits a picture counts them with the rows stacked around it. Its two rows on a wide slot are the budget's.
-    const headerWraps = hasArt && mode !== 'line' ? Math.max(0, headerRows(ui, band).length - HEADER_WIDE_ROWS) : 0
-    const aroundRows = strayRows + headerWraps
-    // The height every picture panel is planned in, kept in one place for when the host's numbers decide it.
-    const budget = THEME.band.budget
+    // What the open tab may take: the band's window less the rows the header, the tab row and the strays stack around it.
+    // The header and the tab row wrap where the slot is narrow; their rows are counted from the cells, as they are drawn.
+    const headerRowCount = !hasArt ? 0 : mode === 'line' ? 1 : headerRows(ui, band).length
+    const tabRowCount = hasArt && mode === 'full' ? tabsLayout(ui, band).rows : 0
+    const aroundRows = headerRowCount + tabRowCount + (waitedOn === '' ? 0 : 1) + crewRows
+    // The share panel, and the ranks with their period row in the panel, say a note in a row of their own, so a copy's
+    // "on the clipboard" costs no height. With the period buttons in the tab row, the note stands beside the podium where the
+    // zoomed one has a column beside it; anywhere else it is a row under the band, like the other tabs'.
+    const isNoteBeside =
+      said !== '' && isPeriodInTabs && shownBoard !== null && shownBoard.error === '' && shownBoard.rows.length > 0 && roomPx >= PODIUM_SIDE_PX && planRanks(roomPx, THEME.band.window - aroundRows * THEME.band.row).isZoomed
+    const isNoteInPanel = hasArt && guest === null && (isShareOpen || (open === 'ranks' && joined !== null && (!isPeriodInTabs || isNoteBeside)))
+    // The text rows the band stacks around the open tab: a waiting prompt, the agents at work, a note under the band.
+    const strayRows = (waitedOn === '' ? 0 : 1) + crewRows + (said === '' || isNoteInPanel ? 0 : 1)
+    const fixedRows = headerRowCount + tabRowCount + strayRows
+    // The open tab, planned for the height it is given. The band is built again with less height when the whole of it
+    // does not fit the window, so this is a function of that height and nothing else that changes.
+    const buildPanel = async (panelPx: number): Promise<{ panel: RenderElement | null; underRoomRows: number }> => {
+      // The rows a panel stacks under the room, which the room gives its height up for.
+      let underRoomRows = 0
 
-    let panel: RenderElement | null = null
-    if (open === 'quests') {
-      panel = (
-        <Box flexDirection="column" rowGap="sm">
-          {v.quests.map(quest => (
-            <Box
-              key={quest.id}
-              flexDirection="row"
-              alignItems="center"
-              gap={1}
-              borderStyle="round"
-              borderColor={quest.isClaimed ? THEME.color.success : THEME.color.line}
-              paddingX={1}
-            >
-              <Box flexGrow={1}>
-                <Progress
-                  label={quest.text}
-                  value={quest.done}
-                  max={quest.target}
-                  valueText={`${quest.done}/${quest.target}`}
-                  color={quest.isClaimed ? THEME.color.success : THEME.color.amber}
-                />
-              </Box>
-              {quest.isClaimed ? (
-                <Text color={THEME.color.success} backgroundColor={THEME.color.chipBg}>
-                  {' ✓ claimed '}
-                </Text>
-              ) : quest.done >= quest.target ? (
-                <Text bold color={THEME.color.amber} backgroundColor={THEME.color.rewardBg}>
-                  {' ready '}
-                </Text>
-              ) : (
-                <Text color={THEME.color.amber} backgroundColor={THEME.color.rewardBg}>
-                  {` +${quest.reward} XP `}
-                </Text>
-              )}
-            </Box>
-          ))}
-          <Box flexDirection="row" alignItems="center" gap={1}>
-            {!isPlain && <Text>🛡</Text>}
-            <Box flexGrow={1}>
-              <Text dimColor wrap="truncate-end">
-                {restLineOf(v)}
-              </Text>
-            </Box>
-            {/* One claim takes every finished quest, so one button. */}
-            {ready.length > 0 && (
-              <Button
-                key="claim"
-                variant="primary"
-                label={`Claim +${ready.reduce((sum, quest) => sum + quest.reward, 0)}`}
-                onPress={guarded($, () => doClaim($))}
-              />
-            )}
-            <Button key="copy-card" label="Copy today’s card" dimColor onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
-          </Box>
-        </Box>
-      )
-    } else if (open === 'badges') {
-      const filter = await read($, badgeFilter)
-      const everyItem = wallItemsOf(v)
-      const filtered = filterWall(everyItem, filter)
-      const slotPx = e.props.bodyColumns * THEME.px.cell
-      const plan = planWall(slotPx, filtered, filter, aroundRows, budget)
-      const wall = badgeWallSvg(plan.shown, slotPx, plan.columns, plan.hidden)
-      const counts: Record<BadgeFilter, string> = {
-        all: String(BADGES.length),
-        unlocked: String(owned),
-        progress: String(everyItem.filter(item => item.kind === 'progress').length),
-        relics: `${foundNow.length}/${FINDS.length}`,
-      }
-      const hasCounts = e.props.bodyColumns >= FILTER_COUNTS_COLUMNS
-      const empty =
-        filter === 'unlocked'
-          ? 'No badge earned yet: finish a turn to get the first.'
-          : 'Nothing is under way yet: a badge with a count shows here once you start it.'
-      const sky = bookLineOf(toSightings(await read($, sightings)), now)
-      panel = (
-        <Box flexDirection="column" rowGap="sm">
-          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-            {BADGE_FILTERS.map(([id, text]) => (
-              <Button
-                key={`filter-${id}`}
-                label={hasCounts ? `${text} ${counts[id]}` : text}
-                dimColor={filter !== id}
-                onPress={guarded($, () => update($, badgeFilter, () => id))}
-              />
-            ))}
-            <Box flexGrow={1} />
-            {hasArt && e.props.bodyColumns >= WIDE_COLUMNS && (
-              <Box flexShrink={1}>
-                <Text dimColor wrap="truncate-end">
-                  {nextLineOf(v)}
-                </Text>
-              </Box>
-            )}
-          </Box>
-          {hasArt && filter !== 'relics' && (filtered.length === 0 ? <Text dimColor>{empty}</Text> : art(wall.source, `${owned} of ${BADGES.length} badges earned`, wall.width, wall.height))}
-          {hasArt && filter === 'relics' && art(relicsSvg(foundNow, slotPx, true).source, `${foundNow.length} of ${FINDS.length} keepsakes found`, slotPx, relicsSvg(foundNow, slotPx, true).height)}
-          {hasArt && plan.hasRelics && art(relicsSvg(foundNow, slotPx).source, `${foundNow.length} of ${FINDS.length} keepsakes found`, slotPx, relicsSvg(foundNow, slotPx).height)}
-          {!hasArt &&
-            filtered.map(item => (
-              <Text key={item.id} dimColor={item.kind !== 'earned'}>
-                {item.kind === 'earned' ? `★ ${item.name}` : `· ${item.name}: ${BADGES.find(badge => badge.id === item.id)?.hint ?? ''}`}
-              </Text>
-            ))}
-          {(!hasArt || plan.hasBook || filter === 'relics') && (
-            <Box flexDirection="row" alignItems="center" gap={2}>
-              <Text dimColor>{`Keepsakes ${foundNow.length}/${FINDS.length}${foundNow.length === FINDS.length ? ': complete' : ''}`}</Text>
-              <Box flexGrow={1} flexShrink={1}>
-                <Text dimColor wrap="truncate-end">
-                  {sky}
-                </Text>
-              </Box>
-            </Box>
-          )}
-        </Box>
-      )
-    } else if (open === 'ranks') {
-      const shown = await read($, board)
-      const period = shown?.period ?? 'week'
-      const name = joined?.name ?? ''
-      const slotPx = e.props.bodyColumns * THEME.px.cell
-      const isZoomed = slotPx >= PODIUM_ZOOM_PX
-      // The terminal's band is cut to its rows elsewhere; the others give the podium up before they grow past their height.
-      const fit = hasArt ? planRanks(slotPx, aroundRows, budget) : { isPicture: false, hasInstall: true, listRows: RANK_ROWS }
-      const isPictured = hasArt && fit.isPicture
-      const hasLeft = isPictured && slotPx >= PODIUM_SIDES_PX
-      const hasRight = isPictured && isZoomed && slotPx >= PODIUM_SIDE_PX
-      const rankRow = (row: BoardRow) => {
-        const isMe = row.name === name
-
-        return (
-          <Box key={`row-${row.rank}-${row.name}`} flexDirection="row" gap={1}>
-            <Text dimColor={!isPictured || row.rank > 3} tabular>
-              {!isPictured && !isPlain && row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}
+      let panel: RenderElement | null = null
+      if (open === 'quests') {
+        const chipOf = (quest: (typeof v.quests)[number]) =>
+          quest.isClaimed ? (
+            <Text color={THEME.color.success} backgroundColor={THEME.color.chipBg}>
+              {' ✓ claimed '}
             </Text>
-            <Box flexGrow={1} flexShrink={1}>
-              <Text bold={isMe} color={isMe ? 'claude' : undefined} wrap="truncate-end">
-                {row.name}
-              </Text>
-            </Box>
-            <Text dimColor>{`Lv ${row.level}`}</Text>
-            <Text tabular>{`${row.xp} XP`}</Text>
-            {(isRoomy || hasArt) && !isPlain && <Text dimColor>{`🔥${row.streak}`}</Text>}
+          ) : quest.done >= quest.target ? (
+            <Text bold color={THEME.color.amber} backgroundColor={THEME.color.rewardBg}>
+              {' ready '}
+            </Text>
+          ) : (
+            <Text color={THEME.color.amber} backgroundColor={THEME.color.rewardBg}>
+              {` +${quest.reward} XP `}
+            </Text>
+          )
+        // The editors give each quest one row, with no frame, so the three and the footer fit the band's window; the
+        // terminal keeps its framed cards. The rest-days line goes first when the rows do not fit, and the whole
+        // footer too, unless a claim waits in it: the header's Claim button is put away while this tab is open.
+        const isFooterFit = panelPx >= (QUESTS_A_DAY + 1) * THEME.band.row
+        const hasFooter = !hasArt || isFooterFit || ready.length > 0
+        panel = (
+          <Box flexDirection="column" rowGap="sm">
+            {v.quests.map(quest =>
+              hasArt ? (
+                <Box key={quest.id} flexDirection="row" alignItems="center" gap={1}>
+                  <Box flexGrow={1} flexShrink={1}>
+                    <Text wrap="truncate-end">{quest.text}</Text>
+                  </Box>
+                  {art(
+                    xpBarSvg(quest.done, quest.target, QUEST_BAR_PX, QUEST_BAR_HEIGHT),
+                    `${quest.text}: ${quest.done} of ${quest.target}`,
+                    QUEST_BAR_PX,
+                    QUEST_BAR_HEIGHT,
+                  )}
+                  <Text mono dimColor>{`${quest.done}/${quest.target}`}</Text>
+                  {chipOf(quest)}
+                </Box>
+              ) : (
+                <Box
+                  key={quest.id}
+                  flexDirection="row"
+                  alignItems="center"
+                  gap={1}
+                  borderStyle="round"
+                  borderColor={quest.isClaimed ? THEME.color.success : THEME.color.line}
+                  paddingX={1}
+                >
+                  <Box flexGrow={1}>
+                    <Progress
+                      label={quest.text}
+                      value={quest.done}
+                      max={quest.target}
+                      valueText={`${quest.done}/${quest.target}`}
+                      color={quest.isClaimed ? THEME.color.success : THEME.color.amber}
+                    />
+                  </Box>
+                  {chipOf(quest)}
+                </Box>
+              ),
+            )}
+            {hasFooter && (
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                {!isPlain && (!hasArt || isFooterFit) && <Text>🛡</Text>}
+                <Box flexGrow={1}>
+                  {(!hasArt || isFooterFit) && (
+                    <Text dimColor wrap="truncate-end">
+                      {restLineOf(v)}
+                    </Text>
+                  )}
+                </Box>
+                {/* One claim takes every finished quest, so one button. */}
+                {ready.length > 0 && (
+                  <Button
+                    key="claim"
+                    variant="primary"
+                    label={`Claim +${ready.reduce((sum, quest) => sum + quest.reward, 0)}`}
+                    onPress={guarded($, () => doClaim($))}
+                  />
+                )}
+                <Button key="copy-card" label="Copy today’s card" dimColor onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
+              </Box>
+            )}
           </Box>
         )
-      }
-      // Rows the panel lists as text: beside the podium, under it when there is no room beside it, or all of them
-      // when the podium has no labels or no picture at all.
-      const textFrom = isPictured && isZoomed ? 3 : 0
-      const textRows = !isPictured ? fit.listRows : !isZoomed ? PODIUM_LIST_NARROW : hasRight ? PODIUM_LIST : PODIUM_LIST_BELOW
-      const listedRows = shown === null ? [] : shown.rows.slice(textFrom, textFrom + textRows)
-      const mine =
-        shown !== null && shown.me !== null && !hasLeft && !shown.rows.slice(0, textFrom + textRows).some(row => row.name === name) ? (
-          <Text color="claude">{`You: #${shown.me.rank} · ${shown.me.xp} XP`}</Text>
-        ) : null
-      const myRow = shown === null ? null : (shown.me ?? shown.rows.find(row => row.name === name) ?? null)
-      const others = shown === null ? [] : shown.rows.filter(row => row.name !== name)
-      const myXp = myRow?.xp ?? 0
-      const seats = shown === null ? 0 : Math.max(0, 3 - shown.rows.length)
-      const isAhead = others.some(row => row.xp > myXp)
-      // The closest two by XP: who to catch, or who is catching you.
-      const nearest = [...others].sort((a, b) => Math.abs(a.xp - myXp) - Math.abs(b.xp - myXp)).slice(0, 2)
-      const nearWords = (row: BoardRow) => `${row.name} · ${Math.abs(row.xp - myXp)} XP ${row.xp > myXp ? 'ahead' : 'behind'}`
-      const sideLines: (RenderElement | false)[] = [
-        seats > 0 && (
-          <Text key="seats" bold>
-            {`${plural(seats, 'seat')} open`}
-          </Text>
-        ),
-        ...(others.length === 0
-          ? [
-              <Text key="invite-a" dimColor>
-                Friends who run the command
-              </Text>,
-              <Text key="invite-b" dimColor>
-                below appear here at once.
-              </Text>,
-            ]
-          : [
-              <Text key="near" dimColor>
-                {isAhead ? 'Next up' : 'Chasing you'}
-              </Text>,
-              ...nearest.map((row, i) => (
-                <Text key={`near-${row.rank}-${row.name}`} bold={i === 0} dimColor={i > 0} wrap="truncate-end">
-                  {nearWords(row)}
-                </Text>
-              )),
-            ]),
-      ]
-      const hasMoreRows = shown !== null && shown.rows.length > 3
-      const podiumTop: Podium[] =
-        shown === null
-          ? []
-          : (() => {
-              let scarf = 0
-
-              return shown.rows.slice(0, 3).map(row => {
-                const isMe = row.name === name
-                const tint = isMe ? THEME.color.accent : PODIUM_TINTS[scarf++ % PODIUM_TINTS.length]
-
-                return { name: row.name, level: row.level, xp: row.xp, isMe, tint }
-              })
-            })()
-      const podiumWidth = isZoomed ? PODIUM_ZOOM_PX : THEME.podium.width
-      const podiumHeight = Math.round(THEME.podium.height * (podiumWidth / THEME.podium.width))
-      const install = (
-        <Box flexDirection="row" alignItems="center" gap={1} borderStyle="round" borderColor={THEME.color.line} paddingX={1}>
-          <Box flexGrow={1} flexShrink={1}>
-            <Code source={INSTALL_LINE} language="bash" wrap="truncate-end" />
-          </Box>
-          <Button key="copy-install" label="Copy" dimColor onPress={press => guarded($, () => pressCopyInstall($, press.surface))()} />
-        </Box>
-      )
-      panel =
-        joined === null ? (
+      } else if (open === 'badges') {
+        const filter = await read($, badgeFilter)
+        const everyItem = wallItemsOf(v)
+        const filtered = filterWall(everyItem, filter)
+        const slotPx = e.props.bodyColumns * THEME.px.cell
+        const plan = planWall(slotPx, filtered, filter, panelPx)
+        const wall = badgeWallSvg(plan.shown, slotPx, plan.columns, plan.hidden)
+        const counts: Record<BadgeFilter, string> = {
+          all: String(BADGES.length),
+          unlocked: String(owned),
+          progress: String(everyItem.filter(item => item.kind === 'progress').length),
+          relics: `${foundNow.length}/${FINDS.length}`,
+        }
+        const hasCounts = e.props.bodyColumns >= FILTER_COUNTS_COLUMNS
+        const empty =
+          filter === 'unlocked'
+            ? 'No badge earned yet: finish a turn to get the first.'
+            : 'Nothing is under way yet: a badge with a count shows here once you start it.'
+        const sky = bookLineOf(toSightings(await read($, sightings)), now)
+        panel = (
           <Box flexDirection="column" rowGap="sm">
-            <Text>Join the global leaderboard. Only your nickname, level, XP, streak and badge count are shared.</Text>
-            <Input
-              key="nickname"
-              placeholder="Nickname, then Enter (or /quest join <name>)"
-              submitLabel="Join"
-              onSubmit={value =>
-                void guarded($, async () => {
-                  const answer = await join($, value)
-                  await update($, note, () => answer)
-                })()
-              }
+            <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
+              {BADGE_FILTERS.map(([id, text]) => (
+                <Button
+                  key={`filter-${id}`}
+                  label={hasCounts ? `${text} ${counts[id]}` : text}
+                  dimColor={filter !== id}
+                  onPress={guarded($, () => update($, badgeFilter, () => id))}
+                />
+              ))}
+              <Box flexGrow={1} />
+              {hasArt && e.props.bodyColumns >= WIDE_COLUMNS && (
+                <Box flexShrink={1}>
+                  <Text dimColor wrap="truncate-end">
+                    {nextLineOf(v)}
+                  </Text>
+                </Box>
+              )}
+            </Box>
+            {hasArt && filter !== 'relics' && (filtered.length === 0 ? <Text dimColor>{empty}</Text> : art(wall.source, `${owned} of ${BADGES.length} badges earned`, wall.width, wall.height))}
+            {hasArt && filter === 'relics' && art(relicsSvg(foundNow, slotPx, true).source, `${foundNow.length} of ${FINDS.length} keepsakes found`, slotPx, relicsSvg(foundNow, slotPx, true).height)}
+            {hasArt && plan.hasRelics && art(relicsSvg(foundNow, slotPx).source, `${foundNow.length} of ${FINDS.length} keepsakes found`, slotPx, relicsSvg(foundNow, slotPx).height)}
+            {!hasArt &&
+              filtered.map(item => (
+                <Text key={item.id} dimColor={item.kind !== 'earned'}>
+                  {item.kind === 'earned' ? `★ ${item.name}` : `· ${item.name}: ${BADGES.find(badge => badge.id === item.id)?.hint ?? ''}`}
+                </Text>
+              ))}
+            {(!hasArt || plan.hasBook) && (
+              <Box flexDirection="row" alignItems="center" gap={2}>
+                <Text dimColor>{`Keepsakes ${foundNow.length}/${FINDS.length}${foundNow.length === FINDS.length ? ': complete' : ''}`}</Text>
+                <Box flexGrow={1} flexShrink={1}>
+                  <Text dimColor wrap="truncate-end">
+                    {sky}
+                  </Text>
+                </Box>
+              </Box>
+            )}
+          </Box>
+        )
+      } else if (open === 'ranks') {
+        const shown = shownBoard
+        const period = shown?.period ?? 'week'
+        const name = joined?.name ?? ''
+        const slotPx = e.props.bodyColumns * THEME.px.cell
+        // The terminal's band is cut to its rows elsewhere; the others give the podium up before they grow past their height.
+        // The period row takes one of the panel's rows unless the tab row has the buttons.
+        const fit = hasArt
+          ? planRanks(slotPx, panelPx - (isPeriodInTabs ? 0 : THEME.band.row))
+          : { isPicture: false, isZoomed: false, zoom: 1, hasInstall: true, listRows: RANK_ROWS }
+        const isPictured = hasArt && fit.isPicture
+        const isZoomed = isPictured && fit.isZoomed
+        const hasLeft = isZoomed && slotPx >= PODIUM_SIDES_PX
+        const hasRight = isPictured && slotPx >= (isZoomed ? PODIUM_SIDE_PX : PODIUM_SMALL_SIDE_PX)
+        const rankRow = (row: BoardRow) => {
+          const isMe = row.name === name
+
+          return (
+            <Box key={`row-${row.rank}-${row.name}`} flexDirection="row" gap={1}>
+              <Text dimColor={!isPictured || row.rank > 3} tabular>
+                {!isPictured && !isPlain && row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}
+              </Text>
+              {/* A name keeps a few cells where the row is narrow: a place without a name says nothing. */}
+              <Box flexGrow={1} flexShrink={1} minWidth={RANK_NAME_CELLS}>
+                <Text bold={isMe} color={isMe ? 'claude' : undefined} wrap="truncate-end">
+                  {row.name}
+                </Text>
+              </Box>
+              <Text dimColor>{`Lv ${row.level}`}</Text>
+              <Text tabular>{`${row.xp} XP`}</Text>
+              {(isRoomy || hasArt) && !isPlain && <Text dimColor>{`🔥${row.streak}`}</Text>}
+            </Box>
+          )
+        }
+        // Rows the panel lists as text: beside the podium, under it when there is no room beside it, or all of them
+        // when the podium has no labels or no picture at all.
+        const textFrom = isPictured && isZoomed ? 3 : 0
+        const textRows = !isPictured ? fit.listRows : !isZoomed ? PODIUM_LIST_NARROW : hasRight ? PODIUM_LIST : PODIUM_LIST_BELOW
+        const isMineOutside =
+          shown !== null && shown.me !== null && !hasLeft && !shown.rows.slice(0, textFrom + textRows).some(row => row.name === name)
+        // Beside the podium the places and your own line share its height, so your line takes one of the places' rows.
+        const listedRows = shown === null ? [] : shown.rows.slice(textFrom, textFrom + textRows - (hasRight && isMineOutside ? 1 : 0))
+        const mine =
+          isMineOutside && shown !== null && shown.me !== null ? <Text color="claude">{`You: #${shown.me.rank} · ${shown.me.xp} XP`}</Text> : null
+        const myRow = shown === null ? null : (shown.me ?? shown.rows.find(row => row.name === name) ?? null)
+        const others = shown === null ? [] : shown.rows.filter(row => row.name !== name)
+        const myXp = myRow?.xp ?? 0
+        const seats = shown === null ? 0 : Math.max(0, 3 - shown.rows.length)
+        const isAhead = others.some(row => row.xp > myXp)
+        // The closest two by XP: who to catch, or who is catching you.
+        const nearest = [...others].sort((a, b) => Math.abs(a.xp - myXp) - Math.abs(b.xp - myXp)).slice(0, 2)
+        const nearWords = (row: BoardRow) => `${row.name} · ${Math.abs(row.xp - myXp)} XP ${row.xp > myXp ? 'ahead' : 'behind'}`
+        const sideLines: (RenderElement | false)[] = [
+          seats > 0 && (
+            <Text key="seats" bold>
+              {`${plural(seats, 'seat')} open`}
+            </Text>
+          ),
+          ...(others.length === 0
+            ? fit.hasInstall
+              ? [
+                  <Text key="invite-a" dimColor>
+                    Friends who run the command
+                  </Text>,
+                  <Text key="invite-b" dimColor>
+                    below appear here at once.
+                  </Text>,
+                ]
+              : [
+                  // The install row has no height here, so the way to pass the command on is a button beside the podium.
+                  <Button key="copy-install" label="Copy install command" dimColor onPress={press => guarded($, () => pressCopyInstall($, press.surface))()} />,
+                  <Text key="invite-b" dimColor>
+                    Friends who join appear here.
+                  </Text>,
+                ]
+            : [
+                <Text key="near" dimColor>
+                  {isAhead ? 'Next up' : 'Chasing you'}
+                </Text>,
+                ...nearest.map((row, i) => (
+                  <Text key={`near-${row.rank}-${row.name}`} bold={i === 0} dimColor={i > 0} wrap="truncate-end">
+                    {nearWords(row)}
+                  </Text>
+                )),
+              ]),
+        ]
+        const hasMoreRows = shown !== null && shown.rows.length > 3
+        // A note stands in the side column's last row, so the column keeps the podium's height.
+        const noteLine = (
+          <Text key="note-beside" color={THEME.color.amber} wrap="truncate-end">
+            {said}
+          </Text>
+        )
+        const withNote = (lines: readonly (RenderElement | false)[]) => {
+          const kept = lines.filter((line): line is RenderElement => line !== false)
+
+          return isNoteBeside ? [...kept.slice(0, -1), noteLine] : kept
+        }
+        const podiumTop: Podium[] =
+          shown === null
+            ? []
+            : (() => {
+                let scarf = 0
+
+                return shown.rows.slice(0, 3).map(row => {
+                  const isMe = row.name === name
+                  const tint = isMe ? THEME.color.accent : PODIUM_TINTS[scarf++ % PODIUM_TINTS.length]
+
+                  return { name: row.name, level: row.level, xp: row.xp, isMe, tint }
+                })
+              })()
+        const podiumWidth = Math.round(THEME.podium.width * (isZoomed ? fit.zoom : 1))
+        const podiumHeight = Math.round(THEME.podium.height * (podiumWidth / THEME.podium.width))
+        const install = (
+          <Box flexDirection="row" alignItems="center" gap={1} borderStyle="round" borderColor={THEME.color.line} paddingX={1}>
+            <Box flexGrow={1} flexShrink={1}>
+              <Code source={INSTALL_LINE} language="bash" wrap="truncate-end" />
+            </Box>
+            <Button key="copy-install" label="Copy" dimColor onPress={press => guarded($, () => pressCopyInstall($, press.surface))()} />
+          </Box>
+        )
+        panel =
+          joined === null ? (
+            <Box flexDirection="column" rowGap="sm">
+              <Text>Join the global leaderboard. Only your nickname, level, XP, streak and badge count are shared.</Text>
+              <Input
+                key="nickname"
+                placeholder="Nickname, then Enter (or /quest join <name>)"
+                submitLabel="Join"
+                onSubmit={value =>
+                  void guarded($, async () => {
+                    const answer = await join($, value)
+                    await update($, note, () => answer)
+                  })()
+                }
+              />
+            </Box>
+          ) : (
+            <Box flexDirection="column" rowGap="sm">
+              {!isPeriodInTabs && (
+                <Box flexDirection="row" alignItems="center" gap={1}>
+                  {periodButtons(ui, period, wanted => guarded($, () => loadBoard($, wanted)))}
+                  <Box flexGrow={1} />
+                  <Box flexShrink={1}>
+                    {isNoteInPanel && said !== '' ? (
+                      <Text color={THEME.color.amber} wrap="truncate-end">
+                        {said}
+                      </Text>
+                    ) : (
+                      <Text dimColor wrap="truncate-end">{`you: ${joined.name}`}</Text>
+                    )}
+                  </Box>
+                </Box>
+              )}
+              {shown === null ? (
+                <Text dimColor>Loading…</Text>
+              ) : shown.error !== '' ? (
+                <Text color="error">{shown.error}</Text>
+              ) : shown.rows.length === 0 ? (
+                <Text dimColor>{period === 'week' ? 'Nobody has scored this week yet. Be the first.' : 'Nobody has scored yet. Be the first.'}</Text>
+              ) : (
+                <Box flexDirection="column" rowGap="sm">
+                  {isPictured && (
+                    // The first three stand on the podium; your week and the places after them sit beside it.
+                    <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap" rowGap="sm">
+                      {hasLeft && (
+                        <Box flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1} minWidth={16} alignItems="flex-end">
+                          <Text dimColor wrap="truncate-end">
+                            {`${period === 'week' ? 'Your week' : 'All time'}${myRow !== null && myRow.rank > 3 ? ` · #${myRow.rank}` : ''}`}
+                          </Text>
+                          <Text bold color={THEME.color.amber}>{`${myXp} XP`}</Text>
+                          <Text dimColor wrap="truncate-end">{`Next: Lv ${v.level + 1} in ${v.need - v.into} XP`}</Text>
+                        </Box>
+                      )}
+                      {art(
+                        podiumSvg(podiumTop, isZoomed),
+                        `Podium: ${shown.rows.slice(0, 3).map(row => `${row.rank}. ${row.name}, ${row.xp} XP`).join('; ')}`,
+                        podiumWidth,
+                        podiumHeight,
+                      )}
+                      {hasRight && (
+                        <Box flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1} minWidth={16}>
+                          {withNote(hasMoreRows || !isZoomed ? [...listedRows.map(row => rankRow(row)), mine ?? false] : sideLines)}
+                        </Box>
+                      )}
+                    </Box>
+                  )}
+                  {(!isPictured || !hasRight) && (
+                    <Box flexDirection="column" rowGap="sm">
+                      {/* Under a zoomed podium the band has height for one row: where you stand, or else the next place. */}
+                      {isPictured && isZoomed && mine !== null ? mine : listedRows.map(row => rankRow(row))}
+                      {!(isPictured && isZoomed) && mine}
+                    </Box>
+                  )}
+                  {fit.hasInstall && install}
+                </Box>
+              )}
+            </Box>
+          )
+      } else if (open === 'room') {
+        // The parts and the room code show while Customize is on, as buttons; pressing a part opens its choices in a row
+        // under them in the editors, and pressing it again closes it. The room gives its height up to what shows
+        // under it. The terminal holds one part open. A locked choice stays dim and, pressed, says the level it opens at.
+        const held = await read($, decorSlot)
+        const entry = DECOR.find(item => item.slot === held) ?? (hasArt ? undefined : DECOR[0])
+        const partLabel = (item: (typeof DECOR)[number]) =>
+          hasArt || isPlain ? (PART_LABEL[item.slot] ?? item.label) : `${THEME.part[item.slot]} ${PART_LABEL[item.slot] ?? item.label}`
+        const choiceLabel = (item: (typeof DECOR)[number], option: (typeof DECOR)[number]['options'][number]) =>
+          option.level > v.level ? `${option.name} · Lv ${option.level}` : room[item.slot] === option.id ? `✓ ${option.name}` : option.name
+        const copyRoom = (
+          <Button key="copy-room" label={COPY_ROOM_LABEL} dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
+        )
+        // The way into a friend's room opens its code field under the room even with the parts put away.
+        const isAskingAlone = hasArt && isAsking && !isCustomOpen
+        const cells = e.props.bodyColumns - EDGE_CELLS
+        // In the editors the parts and the choices wrap into rows counted from their cells, the room code pushed to the end of
+        // the parts' last line, as the reference does, not a line of its own.
+        const partUnits: Unit[] = DECOR.map(item => ({
+          cells: buttonCells(partLabel(item)),
+          el: (
+            <Button
+              key={`decor-part-${item.slot}`}
+              label={partLabel(item)}
+              dimColor={item.slot !== entry?.slot}
+              onPress={guarded($, () => update($, decorSlot, was => (hasArt && was === item.slot ? '' : item.slot)))}
+            />
+          ),
+        }))
+        const choiceUnits: Unit[] =
+          entry === undefined
+            ? []
+            : entry.options.map(option => ({
+                cells: buttonCells(choiceLabel(entry, option)),
+                el: (
+                  <Button
+                    key={`decor-${entry.slot}-${option.id}`}
+                    label={choiceLabel(entry, option)}
+                    dimColor={room[entry.slot] !== option.id}
+                    onPress={guarded($, () => pickDecor($, entry.slot, option.id, v.level))}
+                  />
+                ),
+              }))
+        const parts = wrapRows(ui, 'parts', [...partUnits, { cells: buttonCells(COPY_ROOM_LABEL), el: copyRoom }], partUnits.length, cells)
+        const choices = wrapRows(ui, 'choices', choiceUnits, Number.POSITIVE_INFINITY, cells)
+        if (hasArt) {
+          underRoomRows = (isCustomOpen ? parts.rows : 0) + (isAsking ? 1 : isCustomOpen && entry !== undefined ? choices.rows : 0)
+        }
+        panel = !isCustomOpen && !isAskingAlone ? null : (
+          <Box flexDirection="column" rowGap="sm">
+            {isCustomOpen &&
+              (hasArt ? (
+                parts.el
+              ) : (
+                <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
+                  {partUnits.map(unit => unit.el)}
+                </Box>
+              ))}
+            {isAsking ? (
+              <Input
+                key="visit-code"
+                placeholder="Paste a friend's room code"
+                submitLabel="Visit"
+                onSubmit={value =>
+                  void guarded($, async () => {
+                    const answer = await startVisit($, value)
+                    // On a visit the band says so itself; only a code that failed needs a word.
+                    await update($, note, () => (answer.isVisiting ? '' : answer.text))
+                    await update($, isVisitOpen, () => !answer.isVisiting)
+                  })()
+                }
+              />
+            ) : (
+              isCustomOpen &&
+              entry !== undefined &&
+              (hasArt ? (
+                choices.el
+              ) : (
+                <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
+                  {choiceUnits.map(unit => unit.el)}
+                </Box>
+              ))
+            )}
+            {!hasArt && (
+              <Box flexDirection="row" alignItems="center" gap={1}>
+                {copyRoom}
+                {visitOpen}
+              </Box>
+            )}
+          </Box>
+        )
+      } else if (open === 'chest' && !v.isChestReady) {
+        const won = await read($, chestWin)
+        const found = findOf(await read($, chestFind))
+        panel = !(await read($, isChestFresh)) ? (
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Text color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
+            {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`· ${findLine(found)}`}</Text>}
+            <Box flexGrow={1} />
+            <Button
+              key="collection"
+              label="Collection"
+              onPress={guarded($, async () => {
+                await showTab($, 'badges')
+                await update($, badgeFilter, () => 'relics' as BadgeFilter)
+              })}
             />
           </Box>
         ) : (
+          <Box flexDirection="row" alignItems="center" gap={2}>
+            {art(chestSvg(won, found?.id), found === undefined ? `The chest held ${won} XP` : `The chest held ${won} XP and a ${found.name}`, 112, 84)}
+            <Box flexDirection="column" rowGap="sm">
+              <Text bold color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
+              {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`and a ${findLine(found)}. It is on your shelf now.`}</Text>}
+              {panelPx >= CHEST_FRESH_ROWS * THEME.band.row && <Text dimColor>A new chest waits on the sill tomorrow.</Text>}
+            </Box>
+          </Box>
+        )
+      }
+
+      // The share panel takes the tab body's place. Copying the text is the main act; the picture shows what the text
+      // stands for, and where the slot is too narrow for it the text lines are the card.
+      if (isShareOpen) {
+        const slotPx = e.props.bodyColumns * THEME.px.cell
+        const cardLines = cardOf(v, skyEventOf(now), foundNow.length, room.species).split('\n')
+        const earnedIds = BADGES.filter(badge => v.badges.includes(badge.id))
+        // The badges later in the list are the harder ones: the card shows the last three earned.
+        const best = earnedIds.slice(-3).map(badge => ({ id: badge.id, name: badge.name }))
+        const card = shareCardSvg({
+          level: v.level,
+          title: v.title,
+          streak: v.streak,
+          medals: best,
+          caption: `Today: +${v.todayXp} XP · ${v.quests.filter(quest => quest.isClaimed).length}/${QUESTS_A_DAY} quests`,
+          species: room.species,
+        })
+        const cardWidth = Math.round(THEME.share.width * THEME.share.scale)
+        const cardHeight = Math.round(THEME.share.height * THEME.share.scale)
+        const hasPicture = slotPx >= cardWidth && shareFits(cardHeight, panelPx)
+        // Beside the picture only when the text has room to be read; under it would add rows the band has no height for.
+        const hasLines = !hasPicture || slotPx >= cardWidth + SHARE_TEXT_PX
+        // Where the words stand for the card, as many of its lines as the height holds under the panel's row of buttons;
+        // Copy card text copies all of them.
+        const shownLines = hasPicture ? cardLines : cardLines.slice(0, Math.max(1, Math.floor((panelPx - THEME.band.row) / THEME.band.row)))
+        panel = (
           <Box flexDirection="column" rowGap="sm">
-            <Box flexDirection="row" alignItems="center" gap={1}>
-              <Button key="period-week" label="This week" dimColor={period !== 'week'} onPress={guarded($, () => loadBoard($, 'week'))} />
-              <Button key="period-all" label="All time" dimColor={period !== 'all'} onPress={guarded($, () => loadBoard($, 'all'))} />
+            <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
+              <Button key="share-copy" variant="primary" label="Copy card text" onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
+              <Button key="share-close" label="Close" dimColor onPress={guarded($, () => setSharing($, () => false))} />
               <Box flexGrow={1} />
               <Box flexShrink={1}>
-                {isNoteInPanel && said !== '' ? (
+                {said !== '' ? (
                   <Text color={THEME.color.amber} wrap="truncate-end">
                     {said}
                   </Text>
                 ) : (
-                  <Text dimColor wrap="truncate-end">{`you: ${joined.name}`}</Text>
+                  <Text dimColor wrap="truncate-end">
+                    Counts only: no name, no path.
+                  </Text>
                 )}
               </Box>
             </Box>
-            {shown === null ? (
-              <Text dimColor>Loading…</Text>
-            ) : shown.error !== '' ? (
-              <Text color="error">{shown.error}</Text>
-            ) : shown.rows.length === 0 ? (
-              <Text dimColor>{period === 'week' ? 'Nobody has scored this week yet. Be the first.' : 'Nobody has scored yet. Be the first.'}</Text>
-            ) : (
-              <Box flexDirection="column" rowGap="sm">
-                {isPictured && (
-                  // The first three stand on the podium; your week and the places after them sit beside it.
-                  <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap" rowGap="sm">
-                    {hasLeft && (
-                      <Box flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1} minWidth={16} alignItems="flex-end">
-                        <Text dimColor wrap="truncate-end">
-                          {`${period === 'week' ? 'Your week' : 'All time'}${myRow !== null && myRow.rank > 3 ? ` · #${myRow.rank}` : ''}`}
-                        </Text>
-                        <Text bold color={THEME.color.amber}>{`${myXp} XP`}</Text>
-                        <Text dimColor wrap="truncate-end">{`Next: Lv ${v.level + 1} in ${v.need - v.into} XP`}</Text>
-                      </Box>
-                    )}
-                    {art(
-                      podiumSvg(podiumTop, isZoomed),
-                      `Podium: ${shown.rows.slice(0, 3).map(row => `${row.rank}. ${row.name}, ${row.xp} XP`).join('; ')}`,
-                      podiumWidth,
-                      podiumHeight,
-                    )}
-                    {hasRight && (
-                      <Box flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1} minWidth={16}>
-                        {hasMoreRows ? listedRows.map(row => rankRow(row)) : sideLines}
-                        {hasMoreRows && mine}
-                      </Box>
-                    )}
-                  </Box>
+            <Box flexDirection="row" alignItems="flex-start" gap={2} flexWrap="wrap" rowGap="sm">
+              {hasPicture &&
+                art(
+                  card,
+                  `Share card: Lv ${v.level} ${v.title}${v.streak > 0 ? `, ${v.streak}-day streak` : ''}, ${best.length} best badges`,
+                  cardWidth,
+                  cardHeight,
                 )}
-                {(!isPictured || !hasRight) && (
-                  <Box flexDirection="column" rowGap="sm">
-                    {/* Under a zoomed podium the band has height for one row: where you stand, or else the next place. */}
-                    {isPictured && isZoomed && mine !== null ? mine : listedRows.map(row => rankRow(row))}
-                    {!(isPictured && isZoomed) && mine}
-                  </Box>
-                )}
-                {fit.hasInstall && install}
-              </Box>
-            )}
+              {hasLines && (
+                <Box flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1} minWidth={24}>
+                  {shownLines.map((line, i) => (
+                    <Text key={`card-${i}`} bold={i === 0} dimColor={i > 0} wrap="truncate-end">
+                      {line}
+                    </Text>
+                  ))}
+                </Box>
+              )}
+            </Box>
           </Box>
         )
-    } else if (open === 'room') {
-      // The band always shows the parts under the room, as buttons; pressing one opens that part's choices in a row
-      // under them, and pressing it again closes it, so a closed band takes no more rows than the parts need. The
-      // terminal keeps its Customize toggle and one part held open. A locked choice stays dim and, pressed, says the
-      // level it opens at.
-      const held = await read($, decorSlot)
-      const entry = DECOR.find(item => item.slot === held) ?? (hasArt ? undefined : DECOR[0])
-      const copyRoom = (
-        <Button key="copy-room" label="Copy room code" dimColor onPress={press => guarded($, () => pressCopyRoom($, press.surface))()} />
-      )
-      panel = !hasArt && !isCustomOpen ? null : (
-        <Box flexDirection="column" rowGap="sm">
-          {/* One wrapping row: the parts, then the room code pushed to the end of whichever line it lands on, so a narrow
-              slot gives it the free end of the parts' last line, as the reference does, not a line of its own. */}
-          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-            {DECOR.map(item => (
-              <Button
-                key={`decor-part-${item.slot}`}
-                label={hasArt || isPlain ? (PART_LABEL[item.slot] ?? item.label) : `${THEME.part[item.slot]} ${PART_LABEL[item.slot] ?? item.label}`}
-                dimColor={item.slot !== entry?.slot}
-                onPress={guarded($, () => update($, decorSlot, was => (hasArt && was === item.slot ? '' : item.slot)))}
-              />
-            ))}
-            {hasArt && <Box key="parts-spacer" flexGrow={1} />}
-            {hasArt && copyRoom}
-          </Box>
-          {isAsking ? (
-            <Input
-              key="visit-code"
-              placeholder="Paste a friend's room code"
-              submitLabel="Visit"
-              onSubmit={value =>
-                void guarded($, async () => {
-                  const answer = await startVisit($, value)
-                  // On a visit the band says so itself; only a code that failed needs a word.
-                  await update($, note, () => (answer.isVisiting ? '' : answer.text))
-                  await update($, isVisitOpen, () => !answer.isVisiting)
-                })()
-              }
-            />
-          ) : (
-            entry !== undefined && (
-              <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-                {entry.options.map(option => {
-                  const isWorn = room[entry.slot] === option.id
-                  const isLocked = option.level > v.level
+      }
 
-                  return (
-                    <Button
-                      key={`decor-${entry.slot}-${option.id}`}
-                      label={isLocked ? `${option.name} · Lv ${option.level}` : isWorn ? `✓ ${option.name}` : option.name}
-                      dimColor={!isWorn}
-                      onPress={guarded($, () => pickDecor($, entry.slot, option.id, v.level))}
-                    />
-                  )
-                })}
-              </Box>
-            )
-          )}
-          {!hasArt && (
-            <Box flexDirection="row" alignItems="center" gap={1}>
-              {copyRoom}
-              {visitOpen}
+      // While visiting, the friend's room replaces the panel: no pickers, one way home.
+      if (guest !== null) {
+        // The row and its frame, which the room's height gives way to.
+        underRoomRows = GUEST_ROWS
+        panel = (
+          <Box flexDirection="row" alignItems="center" gap={1}>
+            <Box flexGrow={1} flexShrink={1}>
+              <Text color={THEME.color.sky} wrap="truncate-end">
+                {`Visiting a friend's room: ${roomWords(guest)}`}
+              </Text>
             </Box>
-          )}
-        </Box>
-      )
-    } else if (open === 'chest' && !v.isChestReady) {
-      const won = await read($, chestWin)
-      const found = findOf(await read($, chestFind))
-      panel = !(await read($, isChestFresh)) ? (
-        <Box flexDirection="row" alignItems="center" gap={1}>
-          <Text color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
-          {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`· ${findLine(found)}`}</Text>}
-          <Box flexGrow={1} />
-          <Button
-            key="collection"
-            label="Collection"
-            onPress={guarded($, async () => {
-              await showTab($, 'badges')
-              await update($, badgeFilter, () => 'relics' as BadgeFilter)
-            })}
-          />
-        </Box>
-      ) : (
-        <Box flexDirection="row" alignItems="center" gap={2}>
-          {art(chestSvg(won, found?.id), found === undefined ? `The chest held ${won} XP` : `The chest held ${won} XP and a ${found.name}`, 112, 84)}
-          <Box flexDirection="column" rowGap="sm">
-            <Text bold color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
-            {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`and a ${findLine(found)}. It is on your shelf now.`}</Text>}
-            <Text dimColor>A new chest waits on the sill tomorrow.</Text>
+            <Button key="back-home" variant="primary" label="Back home" onPress={guarded($, () => leaveVisit($))} />
           </Box>
-        </Box>
-      )
-    }
+        )
+      }
 
-    // The share panel takes the tab body's place. Copying the text is the main act; the picture shows what the text
-    // stands for, and where the slot is too narrow for it the text lines are the card.
-    if (isShareOpen) {
-      const slotPx = e.props.bodyColumns * THEME.px.cell
-      const cardLines = cardOf(v, skyEventOf(now), foundNow.length, room.species).split('\n')
-      const earnedIds = BADGES.filter(badge => v.badges.includes(badge.id))
-      // The badges later in the list are the harder ones: the card shows the last three earned.
-      const best = earnedIds.slice(-3).map(badge => ({ id: badge.id, name: badge.name }))
-      const card = shareCardSvg({
-        level: v.level,
-        title: v.title,
-        streak: v.streak,
-        medals: best,
-        caption: `Today: +${v.todayXp} XP · ${v.quests.filter(quest => quest.isClaimed).length}/${QUESTS_A_DAY} quests`,
-        species: room.species,
-      })
-      const cardWidth = Math.round(THEME.share.width * THEME.share.scale)
-      const cardHeight = Math.round(THEME.share.height * THEME.share.scale)
-      const hasPicture = slotPx >= cardWidth && shareFits(cardHeight, mode === 'full', aroundRows, budget)
-      // Beside the picture only when the text has room to be read; under it would add rows the band has no height for.
-      const hasLines = !hasPicture || slotPx >= cardWidth + SHARE_TEXT_PX
-      panel = (
-        <Box flexDirection="column" rowGap="sm">
-          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-            <Button key="share-copy" variant="primary" label="Copy card text" onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
-            <Button key="share-close" label="Close" dimColor onPress={guarded($, () => setSharing($, () => false))} />
-            <Box flexGrow={1} />
-            <Box flexShrink={1}>
-              {said !== '' ? (
-                <Text color={THEME.color.amber} wrap="truncate-end">
-                  {said}
-                </Text>
-              ) : (
-                <Text dimColor wrap="truncate-end">
-                  Counts only: no name, no path.
-                </Text>
-              )}
-            </Box>
-          </Box>
-          <Box flexDirection="row" alignItems="flex-start" gap={2} flexWrap="wrap" rowGap="sm">
-            {hasPicture &&
-              art(
-                card,
-                `Share card: Lv ${v.level} ${v.title}${v.streak > 0 ? `, ${v.streak}-day streak` : ''}, ${best.length} best badges`,
-                cardWidth,
-                cardHeight,
-              )}
-            {hasLines && (
-              <Box flexDirection="column" rowGap="sm" flexGrow={1} flexShrink={1} minWidth={24}>
-                {cardLines.map((line, i) => (
-                  <Text key={`card-${i}`} bold={i === 0} dimColor={i > 0}>
-                    {line}
-                  </Text>
-                ))}
-              </Box>
-            )}
-          </Box>
-        </Box>
-      )
-    }
-
-    // While visiting, the friend's room replaces the panel: no pickers, one way home.
-    if (guest !== null) {
-      panel = (
-        <Box flexDirection="row" alignItems="center" gap={1}>
-          <Box flexGrow={1} flexShrink={1}>
-            <Text color={THEME.color.sky} wrap="truncate-end">
-              {`Visiting a friend's room: ${roomWords(guest)}`}
-            </Text>
-          </Box>
-          <Button key="back-home" variant="primary" label="Back home" onPress={guarded($, () => leaveVisit($))} />
-        </Box>
-      )
+      return { panel, underRoomRows }
     }
 
     // The terminal's band is cut to its height before anything else is drawn; the other surfaces scroll what is taller.
@@ -3151,6 +3372,18 @@ export const register: Register = on => {
     ]
       .filter(part => part !== '')
       .join(' · ')
+    // Where the band is short of height, the agents share one row: how many, and what each is on.
+    const crewRow =
+      agentRows === 0 ? null : (
+        <Box key="crew-row" flexDirection="row" gap={1}>
+          <Text color="claude">●</Text>
+          <Box flexGrow={1} flexShrink={1}>
+            <Text dimColor wrap="truncate-end">
+              {[`${plural(team.rows.length, 'agent')} at work`, ...team.rows.map(row => row.label), tally].filter(part => part !== '').join(' · ')}
+            </Text>
+          </Box>
+        </Box>
+      )
     const crewStrip =
       agentRows === 0 ? null : (
         <Box flexDirection="column" rowGap="sm">
@@ -3174,11 +3407,11 @@ export const register: Register = on => {
         </Box>
       )
 
-    // A panel sits in a round frame, except where its own rows are cards (the quests, the room's pickers) or it is
-    // drawn edge to edge (the badge wall, the podium, the share card): the host's own card is frame enough, and a
+    // A panel sits in a round frame, except where its own rows are cards (the room's pickers) or it is drawn edge
+    // to edge (the quests, the badge wall, the podium, the share card): the host's own card is frame enough, and a
     // second border would cost a row the band's height has no room for.
     const isFramed = open === 'chest' || guest !== null
-    const framed =
+    const frame = (panel: RenderElement | null) =>
       panel === null ? null : hasArt && isFramed ? (
         <Box flexDirection="column" rowGap="sm" borderStyle="round" borderColor={THEME.color.line} paddingX={1}>
           {panel}
@@ -3204,6 +3437,7 @@ export const register: Register = on => {
 
     // The terminal has no picture and no height buttons: text rows that fit `maxRows`, the commands named in the room.
     if (plan !== null) {
+      const framed = frame((await buildPanel(THEME.band.window - fixedRows * THEME.band.row)).panel)
       const slotCells = band.slot !== null && band.slot.type === 'Button' ? cellsOf(band.slot.props.label) + 4 : 0
       const status: StatusInput = {
         stage: stage.name,
@@ -3253,25 +3487,92 @@ export const register: Register = on => {
       )
     }
 
+    // In the last step of fitting, an open tab says what it holds in one row, with the button it cannot do without.
+    const summaryOf = (): RenderElement | null => {
+      const line = (text: string, button: RenderElement | null = null) => (
+        <Box key="summary" flexDirection="row" alignItems="center" gap={1}>
+          <Box flexGrow={1} flexShrink={1}>
+            <Text dimColor wrap="truncate-end">
+              {text}
+            </Text>
+          </Box>
+          {button}
+        </Box>
+      )
+      if (open === 'quests') {
+        return line(
+          `Quests ${doneCount}/${QUESTS_A_DAY} · ${restLineOf(v)}`,
+          ready.length > 0 ? (
+            <Button
+              key="claim"
+              variant="primary"
+              label={`Claim +${ready.reduce((sum, quest) => sum + quest.reward, 0)}`}
+              onPress={guarded($, () => doClaim($))}
+            />
+          ) : null,
+        )
+      }
+      if (open === 'badges') {
+        return line([`Badges ${owned}/${BADGES.length}`, nextLineOf(v)].filter(part => part !== '').join(' · '))
+      }
+      if (open === 'ranks') {
+        const me = shownBoard?.me ?? shownBoard?.rows.find(row => row.name === joined?.name) ?? null
+        return line(joined === null ? 'Join the leaderboard: /quest join <nickname>' : me === null ? `Leaderboard · ${joined.name}` : `Leaderboard · you are #${me.rank} · ${me.xp} XP`)
+      }
+
+      return line('The room comes back when the band has the height for it.')
+    }
+
     // Full is the header, the tabs and the open tab; Room is the header and the room; 1-Line is one row.
-    // A friend's visit keeps the picture where there is one, and the way home in every height.
-    return (
-      <Box flexDirection="column" rowGap="sm">
-        {waitRow}
-        {mode === 'line' ? miniRow(ui, band) : headerRow(ui, band)}
-        {mode === 'full' && tabsRow(ui, band)}
-        {showsScene &&
-          art(
-            scene,
-            guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${named} companion's room`,
-            undefined,
-            roomSizeOf(roomPx).height,
-          )}
-        {framed}
-        {crewStrip}
-        {said !== '' && !isNoteInPanel && <Text color={THEME.color.amber}>{said}</Text>}
-      </Box>
-    )
+    // A friend's visit keeps the picture where there is one, and the way home in every height. The room is as tall as it
+    // is drawn, less what the panel needs under it, and never under its floor.
+    // The host scrolls a band taller than its window, so the band is held to it: built as designed, then again with less
+    // until it fits. The agents share one row first, then the header folds to one row, then the room gives up its floor,
+    // and last the open tab says what it holds in a row. The waiting prompt and the way home from a visit are never
+    // given up.
+    const noteRows = said === '' || isNoteInPanel ? 0 : 1
+    const waitRows = waitedOn === '' ? 0 : 1
+    const isSummarized = (step: number) => step >= SUMMARY_STEP && guest === null && !isShareOpen && open !== 'chest'
+    const bandAt = async (step: number) => {
+      const isCrewRow = step >= 1
+      const isHeaderFolded = step >= 2 && mode !== 'line'
+      const headerCount = mode === 'line' || isHeaderFolded ? 1 : headerRowCount
+      const crewCount = isCrewRow ? (agentRows === 0 ? 0 : 1) : crewRows
+      const panelPx = THEME.band.window - (headerCount + tabRowCount + waitRows + crewCount + noteRows) * THEME.band.row
+      const built = isSummarized(step) ? { panel: summaryOf(), underRoomRows: 0 } : await buildPanel(panelPx)
+      const roomCap = Math.max(step >= TIGHT_ROOM_STEP ? THEME.room.tightPx : THEME.room.minPx, Math.min(THEME.room.maxPx, panelPx - built.underRoomRows * THEME.band.row))
+      const hasScene = showsScene && !(isSummarized(step) && open === 'room')
+
+      return (
+        <Box flexDirection="column" rowGap="sm">
+          {waitRow}
+          {mode === 'line' || isHeaderFolded ? miniRow(ui, band) : headerRow(ui, band)}
+          {mode === 'full' && tabsRow(ui, band)}
+          {hasScene &&
+            art(
+              sceneAt(roomCap),
+              guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${named} companion's room`,
+              undefined,
+              roomSizeOf(roomPx, roomCap).height,
+            )}
+          {isSummarized(step) ? built.panel : frame(built.panel)}
+          {isCrewRow ? crewRow : crewStrip}
+          {said !== '' && !isNoteInPanel && <Text color={THEME.color.amber}>{said}</Text>}
+        </Box>
+      )
+    }
+    for (let step = 0; step < SUMMARY_STEP; step += 1) {
+      // Only a room has a floor to lower.
+      if (step === TIGHT_ROOM_STEP && !showsScene) {
+        continue
+      }
+      const drawn = await bandAt(step)
+      if (drawnHeight(drawn) <= THEME.band.window) {
+        return drawn
+      }
+    }
+
+    return bandAt(SUMMARY_STEP)
   })
 
   // On the desktop the word is the step's real text (`Creating notes.md`), so it stays.

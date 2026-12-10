@@ -40,10 +40,15 @@ export const THEME = {
   part: { species: '🦊', wall: '🎨', desk: '🪵', computer: '💻', lamp: '💡', mug: '☕', plant: '🌱', pet: '🐾', view: '🌄' },
   swatch: { ink: '#4A5068', forest: '#3F7A5A', plum: '#7A4F8C', cocoa: '#8A6244', navy: '#3F6FA8' },
   ctx: { warnAt: 70, dangerAt: 90 }, // percent of the context window
-  // The room is drawn on a 720 x 165 canvas and shown at the slot's width, at most `maxPx` tall.
-  room: { width: 720, height: 165, maxPx: 165 },
-  // px a band may take before the panel scrolls, one text row, and what the host adds around it (the caption row and padding).
-  band: { budget: 300, row: 18, chrome: 28 },
+  // The room is drawn on a 720 x 165 canvas and shown at the slot's width, at most `maxPx` tall; where the panel
+  // has less height than that, it shrinks no further than `minPx`, and past that only to `tightPx`, when the band has
+  // nothing else left to fold and the alternative is to take the customizer away.
+  room: { width: 720, height: 165, maxPx: 165, minPx: 90, tightPx: 48 },
+  // Both measured on the owner's VS Code, in CSS px (the screenshot was 1.1 times that, from the medal rows and the
+  // podium steps): a row of Buttons with the gap under it is 32 px, and the host shows `window` px of the band's
+  // content before it scrolls. `window` is the one number to replace when the host's own numbers (the "Band:" line of
+  // `/quest`) say otherwise.
+  band: { row: 32, window: 241 },
   // One cell across, as the host lays out a 13 px band: the slot's width in px is `bodyColumns` times this.
   px: { cell: 7.5 },
   // The badge wall: a medal row is 42 px of hexagon and 4 of air; a cell needs `cell` px so the longest name
@@ -55,7 +60,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.27.0'
+export const VERSION = '0.28.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -623,6 +628,8 @@ export type Nook = {
   isWaiting?: boolean
   /** The slot's width in px: the picture is drawn for it, and past what the height cap allows the wall runs on to both sides. */
   width?: number
+  /** The most px tall it may be drawn, where the panel has less height than the room's own cap. */
+  maxPx?: number
   /**
    * What the agent is doing, as a slow state: the caller keys the scene on it, so it changes a few times per turn and
    * never per tool call. `done` is the cheer after an answer; `idle` is today's art, typing included while `isWorking`.
@@ -640,8 +647,8 @@ export const RING_MS = 1700
 // The size the room is drawn at for a slot `slotPx` wide: the canvas's own proportions, capped in height. When the
 // cap is what limits it, the picture is wider than the canvas and the wall, the seams, the floor and the string of
 // lights run on past both its sides; below the cap nothing of the canvas is cut.
-export const roomSizeOf = (slotPx: number = THEME.room.width) => {
-  const { width: canvasWidth, height: canvasHeight, maxPx } = THEME.room
+export const roomSizeOf = (slotPx: number = THEME.room.width, maxPx: number = THEME.room.maxPx) => {
+  const { width: canvasWidth, height: canvasHeight } = THEME.room
   const width = Math.round(slotPx)
   const height = Math.max(1, Math.floor(Math.min(maxPx, (width * canvasHeight) / canvasWidth)))
 
@@ -1592,7 +1599,7 @@ export const nookSvg = (n: Nook) => {
 
   const [shelfTone, standTone, floorTone] = DESKS[n.decor.desk] ?? ['#4E3B31', '#27272A', '#14151D']
   const isWinter = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)
-  const { width: shownWidth, height: shownHeight, span } = roomSizeOf(n.width)
+  const { width: shownWidth, height: shownHeight, span } = roomSizeOf(n.width, n.maxPx)
   const left = Number((THEME.room.width / 2 - span / 2).toFixed(2))
   const right = left + span
 

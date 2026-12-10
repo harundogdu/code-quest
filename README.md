@@ -62,10 +62,13 @@ what the new one saved.
   next time.
   Until you join, the ranks panel is a nickname field. After `/quest join`, it stands this week's (or all time's)
   first three on a podium with their companions, and lists the
-  next places beside it. Until friends join, the empty places are dashed open seats, and an install row with a Copy
-  button holds the command to pass on. On a narrow band the podium drops its labels and the names run as a list.
-  While a prompt waits on you or agents are at work, their rows keep their place and the panel gives way: first the
-  install row goes, then the podium turns into the list.
+  next places beside it. This week and All time sit at the end of the tab row where it holds them, and in the panel's
+  first row on a narrower band. Until friends join, the empty places are dashed open seats, and a Copy install
+  command button beside the podium holds the command to pass on (an install row with a Copy button, where the band has
+  the height for it). Every tab fits the height VS Code shows the band before it scrolls, about 265 px: where
+  the header wraps onto more rows, or a prompt waits on you or agents are at work, their rows keep their place and the
+  panel gives way. The podium turns into the list of places, the badge wall into fewer rows with a "+N more" chip,
+  and the card to copy into its words.
 - **On the terminal.** There is no picture, so the band is text rows that never take more than the height Claude Code
   gives it. Room is a five-row scene in characters (the companion at its desk, your level and bar, streak, state and
   quests) with a last row naming `/quest full`, `room` and `line`, since a terminal has no height buttons. When the rows
@@ -120,20 +123,22 @@ what the new one saved.
   - It types at a keyboard while Claude works, cheers when you level up, and dozes off after ten quiet minutes.
   - From midnight to six in the morning it wears a nightcap.
 - **Decorating.**
-  - On the Room tab of the Full band the parts (avatar, wall, desk, computer, light, drink, plant, pet and view) are
-    always under the room, with the Copy room code button at the end of the row; Visit a friend sits at the end of the
-    tab row. The desk has no desk any more: it tints the shelf, the companion's stand and the floor. Pressing a part opens its
+  - On the Room tab of the Full band, Customize and Visit a friend sit at the end of the tab row. Customize opens the parts
+    (avatar, wall, desk, computer, light, drink, plant, pet and view) under the room, with the Copy room code button at
+    the end of the last row, and the room gives up height to fit them; Done puts them away. The desk has no desk any
+    more: it tints the shelf, the companion's stand and the floor. Pressing a part opens its
     choices in a row under them (the worn one has a check, a locked one shows the level it opens at); pressing it again
     closes them. Nothing is open at the start of a session.
   - Higher levels unlock more: a monitor, a retro CRT, a lava lamp, a neon sign, a cat, a bonsai and more.
   - The View part changes the landscape in the window: hills, mountains at Lv 4, a rainy city at Lv 8 and a sea
     with a far sail at Lv 11. The sky, sun and moon stay the same, and each view reads by day, at dusk and at night.
-- **Visiting friends.** "Copy room code" under the room, or `/quest room code`, gives you a short code like
+- **Visiting friends.** "Copy room code" under the room (after Customize), or `/quest room code`, gives you a short code like
   `cq2203000000020ie`. A friend presses "Visit a friend" and pastes it, or runs
   `/quest visit <code>`, and sees your room in their band until they press Back home or send their next prompt.
   Nothing of theirs is changed or saved.
 - **Daily quests.** Three a day, the same three for everyone on the same version. Once any are done, one button in
-  the quests panel claims them all. A day pays three quests at most.
+  the quests panel claims them all. The panel is one row to a quest: its name, a thin bar, the count and what it pays
+  or `✓ claimed`. A day pays three quests at most.
 - **Rest days.** Claim all three quests in a day to bank a rest day, up to two. When you miss a day, a banked rest
   day covers it and your streak goes on. A gap longer than your rest days starts the streak again, and you keep the
   rest days for the next one.
