@@ -77,7 +77,7 @@ what the new one saved.
   tool, a red ! heads the band and pulses over your companion. It goes as soon as you answer.
 - **The room.**
   - It reacts to what the agent is doing, with still signals and slow movement. While it edits, the screen lights up
-    with code lines and a cyan light, two snippets float above the companion and its paws tap on the laptop (the title
+    with code lines and a cyan light, two snippets float above the companion and its arms reach onto the keys (the title
     reads `Sprout is typing`). While a test command runs, the screen shows test rows, two lights
     glow green and amber, and the companion leans in (`Sprout is testing`). When a turn ends in an answer, the
     companion cheers for six seconds with one jump and a burst of confetti that then rests where it fell. When your
@@ -88,7 +88,7 @@ what the new one saved.
   - A clock on the right-hand wall tells the real time.
   - The room is a flat one: a wall, a string of lights, a shelf, a pennant with your level, a floor lamp, your companion
     on a low stand, a laptop on the floor, a window with a sill, a mug and a plant, all standing on one floor line.
-    It is drawn at the panel's width, at most 150 px tall, and the wall runs on past both sides of a wider panel.
+    It is drawn at the panel's width, at most 165 px tall, and the wall runs on past both sides of a wider panel.
   - A bulb on the string lights up for each badge you earn, flowers bloom on the sill for finished quests, and a chest
     waits on the floor.
   - In December the bulbs turn red and green, snow falls outside the window and your companion wears a scarf,
