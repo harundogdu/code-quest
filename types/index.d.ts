@@ -28,6 +28,9 @@ export type Profile = {
   // The day the streak last spent rest days, and how many it spent.
   restedOn: string
   restsSpent: number
+  // The last day with saved work: a finished turn or a call that ran. The streak counts these days; `day` is the day
+  // the counters belong to, which the chest or a claim alone also starts.
+  workDay: string
 }
 
 export type Gain = { xp: number; counts: Partial<Counts>; badges: string[]; bestCombo: number }

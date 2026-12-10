@@ -954,6 +954,57 @@ test('a missed day spends a banked rest day and the streak goes on, said once', 
   await band.unmount()
 })
 
+test('opening the chest alone does not count the day; the first turn after it does', async ($, on) => {
+  engine(on)
+  const { rows } = keepStore(on, { profile: { xp: 300, day: '2026-12-07', streak: 4, bestStreak: 4, rests: 1, badges: [] } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect((await $.command.run(typed('chest'))).text).toContain('The chest held')
+  const opened = await $.command.run(typed(''))
+  expect(opened.text).toContain('Streak: 4 days')
+  expect(opened.text).toContain('Rest days: 1 of 2')
+  expect((rows.get('profile') as { workDay: string }).workDay).toBe('2026-12-07')
+
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  const worked = await $.command.run(typed('badges'))
+  expect(worked.text).toContain('Streak: 5 days')
+  expect(worked.text).toContain('- 🏆 Five in a row')
+  expect((rows.get('profile') as { workDay: string }).workDay).toBe('2026-12-08')
+  expect((await $.command.run(typed('chest'))).text).toBe('The chest is empty until tomorrow.')
+})
+
+test('a chest opened after a missed day spends the rest day only when work follows, said once', async ($, on) => {
+  const toasts: string[] = []
+  engine(on, [], [], toasts)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-06', streak: 4, bestStreak: 4, rests: 1 } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('chest'))
+  expect(toasts.filter(text => /rest day/.test(text))).toEqual([])
+  expect((await $.command.run(typed(''))).text).toContain('Rest days: 1 of 2')
+
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  expect(toasts.filter(text => /rest day/.test(text))).toEqual(['A rest day kept your 5-day streak going.'])
+  expect((await $.command.run(typed(''))).text).toContain('Streak: 5 days')
+})
+
+test('a day with only the chest opened is a missed day', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-06', streak: 4, bestStreak: 4, rests: 0 } })
+  const clock = mock.clock(on, { now: new Date(2026, 11, 7, 10, 0).getTime() })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect((await $.command.run(typed('chest'))).text).toContain('The chest held')
+  await clock.set(NOW)
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  expect((await $.command.run(typed(''))).text).toContain('Streak: 1 days (best 4)')
+})
+
 test('a gap longer than the rest days starts the streak again and keeps them', async ($, on) => {
   const toasts: string[] = []
   engine(on, [], [], toasts)

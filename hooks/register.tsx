@@ -202,6 +202,7 @@ const EMPTY_PROFILE: Profile = {
   rests: 0,
   restedOn: '',
   restsSpent: 0,
+  workDay: '',
 }
 const EMPTY_GAME: Game = {
   profile: EMPTY_PROFILE,
@@ -209,7 +210,7 @@ const EMPTY_GAME: Game = {
 }
 
 // Bump the tag when Game's fields change: a reload keeps what the old code stored.
-const game = atom({ plugin: 'code-quest', key: 'game' } as const, EMPTY_GAME, { shape: 'game-4' })
+const game = atom({ plugin: 'code-quest', key: 'game' } as const, EMPTY_GAME, { shape: 'game-5' })
 const word = atom({ plugin: 'code-quest', key: 'word' } as const, '')
 const isHidden = atom({ plugin: 'code-quest', key: 'isHidden' } as const, false)
 const tab = atom({ plugin: 'code-quest', key: 'tab' } as const, 'none' as Tab)
@@ -290,13 +291,25 @@ const daysBetween = (from: string, to: string) => {
 const isCurrentDay = (day: string, today: string) => day === today || (day > today && daysBetween(today, day) <= 1)
 
 // The days nobody worked between the last worked day and today: 0 when that was yesterday.
-const missedSince = (p: Profile, today: string) => (p.day === '' ? Number.POSITIVE_INFINITY : daysBetween(p.day, today) - 1)
+const missedSince = (p: Profile, today: string) => (p.workDay === '' ? Number.POSITIVE_INFINITY : daysBetween(p.workDay, today) - 1)
 
-// Counts today as worked: the streak goes on from the last worked day when rest days cover the
-// days between, or starts again. A broken streak keeps its rest days for the next one.
-const rollDay = (p: Profile, now: number): Profile => {
+// Starts today's counters: the day's XP, counts, combo and claims. Opening the chest or claiming a quest does this
+// and no more, so a day with only the chest opened is not a day worked.
+const rollCounters = (p: Profile, now: number): Profile => {
   const today = dayKey(now)
   if (isCurrentDay(p.day, today)) {
+    return p
+  }
+
+  return { ...p, day: today, todayXp: 0, today: EMPTY_COUNTS, todayCombo: 0, claimed: [] }
+}
+
+// Counts today as worked: the streak goes on from the last worked day when rest days cover the days between, or
+// starts again. A broken streak keeps its rest days for the next one. Only saved work, a finished turn or a call that
+// ran, comes here.
+const rollStreak = (p: Profile, now: number): Profile => {
+  const today = dayKey(now)
+  if (isCurrentDay(p.workDay, today)) {
     return p
   }
   const missed = missedSince(p, today)
@@ -306,11 +319,7 @@ const rollDay = (p: Profile, now: number): Profile => {
 
   return {
     ...p,
-    day: today,
-    todayXp: 0,
-    today: EMPTY_COUNTS,
-    todayCombo: 0,
-    claimed: [],
+    workDay: today,
     streak,
     bestStreak: Math.max(p.bestStreak, streak),
     rests: p.rests - spent,
@@ -319,16 +328,18 @@ const rollDay = (p: Profile, now: number): Profile => {
   }
 }
 
+const rollDay = (p: Profile, now: number): Profile => rollStreak(rollCounters(p, now), now)
+
 // How many rest days this roll into today spent: none when the stored profile had already rolled.
 const restsSpentBy = (before: Profile, after: Profile) =>
-  after.day !== before.day && after.restedOn === after.day ? after.restsSpent : 0
+  after.workDay !== before.workDay && after.restedOn === after.workDay ? after.restsSpent : 0
 
 // Before today's first turn the streak is still alive if yesterday counted, or rest days cover the gap.
 const standingStreak = (p: Profile, now: number) => {
   const today = dayKey(now)
   const missed = missedSince(p, today)
 
-  return isCurrentDay(p.day, today) || (missed >= 0 && missed <= p.rests) ? p.streak : 0
+  return isCurrentDay(p.workDay, today) || (missed >= 0 && missed <= p.rests) ? p.streak : 0
 }
 
 // Three quests a day, the same in every session: picked from the date.
@@ -431,6 +442,8 @@ const toProfile = (raw: unknown): Profile => {
     rests: Math.min(MAX_RESTS, Math.max(0, toNumber(r.rests))),
     restedOn: typeof r.restedOn === 'string' ? r.restedOn : '',
     restsSpent: toNumber(r.restsSpent),
+    // Older versions kept one day for both: their last day is their last worked day.
+    workDay: typeof r.workDay === 'string' ? r.workDay : typeof r.day === 'string' ? r.day : '',
   }
 }
 
@@ -1010,12 +1023,11 @@ type Won = Omit<Reward, 'levelUp'>
 const rewardProfile = ($: EngineInterface, decide: (p: Profile, now: number) => (Won & { profile: Profile }) | null) =>
   exclusive(async (): Promise<Reward | null> => {
     const now = await $.clock.now()
-    const box: { won?: Won; spent: number } = { spent: 0 }
+    const box: { won?: Won } = {}
     const pending = (await read($, game)).live.pending.xp
     const saved = await commitProfile($, p => {
-      const rolled = rollDay(p, now)
-      box.spent = restsSpentBy(p, rolled)
-      const outcome = decide(rolled, now)
+      // A prize starts the day's counters but is no work: the streak waits for the first turn or call.
+      const outcome = decide(rollCounters(p, now), now)
       if (outcome === null) {
         return null
       }
@@ -1031,7 +1043,6 @@ const rewardProfile = ($: EngineInterface, decide: (p: Profile, now: number) => 
     const before = levelOf(saved.xp - box.won.xp + pending).level
     const after = levelOf(saved.xp + pending).level
     await update($, game, g => ({ ...g, profile: saved, live: { ...g.live, mood: 'cheer' as Mood, moodAt: now, activeAt: now } }))
-    await announceRest($, box.spent, saved.streak)
 
     return { ...box.won, levelUp: after > before ? after : 0 }
   })

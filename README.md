@@ -146,7 +146,8 @@ what the new one saved.
   and ends with a "+N more" chip for the ones that do not fit.
 
   ![The badge wall: earned medals, rings for the ones in progress and locked hexagons for the rest](docs/badges.png)
-- **Daily chest.** Open it once a day for a handful of bonus XP. After your next prompt it folds into one line.
+- **Daily chest.** Open it once a day for a handful of bonus XP. After your next prompt it folds into one line. Opening
+  it does not count the day for your streak; work does.
 - **Keepsakes.** The chest may also hold a keepsake, and your first one always does. There are ten to collect, from
   a rubber duck to a dragon egg, in three rarities: common, rare and legendary. The newest ones stand on the shelf in
   your room beside your badge keepsakes, and the badges panel shows the whole collection.
@@ -182,7 +183,8 @@ what the new one saved.
   everything it ran for the quests and badges, and pays the biggest bonus among them.
 - **Levels.** Each level takes 50 XP more than the one before: 100 XP from Lv 1 to 2, 150 from Lv 2 to 3, and so on.
   Titles run from Intern to Legend at Lv 30.
-- **Streak.** Any day you work with Claude counts.
+- **Streak.** A day counts when Claude finishes a turn or a tool call succeeds. Opening the chest or claiming a quest
+  alone does not count.
 
 ## Commands
 
