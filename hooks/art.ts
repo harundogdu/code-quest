@@ -44,11 +44,11 @@ export const THEME = {
   // has less height than that, it shrinks no further than `minPx`, and past that only to `tightPx`, when the band has
   // nothing else left to fold and the alternative is to take the customizer away.
   room: { width: 720, height: 165, maxPx: 165, minPx: 90, tightPx: 48 },
-  // Both measured on the owner's VS Code, in CSS px (the screenshot was 1.1 times that, from the medal rows and the
-  // podium steps): a row of Buttons with the gap under it is 32 px, and the host shows `window` px of the band's
-  // content before it scrolls. `window` is the one number to replace when the host's own numbers (the "Band:" line of
-  // `/quest`) say otherwise.
-  band: { row: 32, window: 241 },
+  // Measured on the owner's VS Code, in CSS px (the screenshot was 1.1 times that, from the medal rows and the podium
+  // steps): a row of Buttons with the gap under it is 32 px, and the host showed `window` px of the band's content
+  // before it scrolled when it gave the band `maxRows` 12 (the store's `band-seen`). A shorter host gets the same px a
+  // row; a taller one is held to `window`, the most anyone has been seen to get.
+  band: { row: 32, window: 241, windowRows: 12 },
   // One cell across, as the host lays out a 13 px band: the slot's width in px is `bodyColumns` times this.
   px: { cell: 7.5 },
   // The badge wall: a medal row is 42 px of hexagon and 4 of air; a cell needs `cell` px so the longest name
@@ -60,7 +60,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.28.1'
+export const VERSION = '0.28.2'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with

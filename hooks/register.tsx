@@ -664,6 +664,7 @@ const lockedByProgress = (v: View) => {
 // What the host last handed the band, in its own units: `/quest` prints it, so a screenshot of a band that looks wrong
 // comes with the numbers the layout was made from.
 let bandSeen = ''
+const BAND_SEEN_KEY = 'band-seen'
 
 const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null, found: readonly string[], book: string) => {
   const c = v.counts
@@ -2625,11 +2626,26 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const view = e.viewport === undefined ? '' : ` · viewport ${e.viewport.columns}x${e.viewport.rows}`
-    bandSeen = `${e.surface} v${VERSION} · ${e.props.bodyColumns} columns · maxRows ${e.props.maxRows} · window ${e.props.scroll.bodyRows} rows${view}`
+    const seen = `${e.surface} v${VERSION} · ${e.props.bodyColumns} columns · maxRows ${e.props.maxRows} · window ${e.props.scroll.bodyRows} rows${view}`
+    if (seen !== bandSeen) {
+      bandSeen = seen
+      // Kept per surface in the store too, written only when the numbers change: the band's window is to be worked out
+      // from them, and they can be read back from any session without a screenshot.
+      try {
+        const kept = await $.store.get(BAND_SEEN_KEY)
+        const bySurface = typeof kept === 'object' && kept !== null && !Array.isArray(kept) ? (kept as Record<string, unknown>) : {}
+        await $.store.set(BAND_SEEN_KEY, { ...bySurface, [e.surface]: seen })
+      } catch {
+        // A store that cannot be written loses a diagnostic, never the band.
+      }
+    }
     if (e.props.hasSurvey || (await read($, isHidden))) {
       return next(e)
     }
     const now = await $.clock.now()
+    // The px the host shows before it scrolls, from the rows it gives the band: as many px a row as were measured, and
+    // never more than the window measured, so a tall host does not get a band no one has seen fit.
+    const windowPx = Math.min(THEME.band.window, Math.round((e.props.maxRows * THEME.band.window) / THEME.band.windowRows))
     const v = viewOf(await read($, game), now)
     const mode = await read($, collapse)
     const said = await read($, note)
@@ -2811,7 +2827,7 @@ export const register: Register = on => {
     // "on the clipboard" costs no height. With the period buttons in the tab row, the note stands beside the podium where the
     // zoomed one has a column beside it; anywhere else it is a row under the band, like the other tabs'.
     const isNoteBeside =
-      said !== '' && isPeriodInTabs && shownBoard !== null && shownBoard.error === '' && shownBoard.rows.length > 0 && roomPx >= PODIUM_SIDE_PX && planRanks(roomPx, THEME.band.window - aroundRows * THEME.band.row).isZoomed
+      said !== '' && isPeriodInTabs && shownBoard !== null && shownBoard.error === '' && shownBoard.rows.length > 0 && roomPx >= PODIUM_SIDE_PX && planRanks(roomPx, windowPx - aroundRows * THEME.band.row).isZoomed
     const isNoteInPanel = hasArt && guest === null && (isShareOpen || (open === 'ranks' && joined !== null && (!isPeriodInTabs || isNoteBeside)))
     // The text rows the band stacks around the open tab: a waiting prompt, the agents at work, a note under the band.
     const strayRows = (waitedOn === '' ? 0 : 1) + crewRows + (said === '' || isNoteInPanel ? 0 : 1)
@@ -3460,7 +3476,7 @@ export const register: Register = on => {
 
     // The terminal has no picture and no height buttons: text rows that fit `maxRows`, the commands named in the room.
     if (plan !== null) {
-      const framed = frame((await buildPanel(THEME.band.window - fixedRows * THEME.band.row)).panel)
+      const framed = frame((await buildPanel(windowPx - fixedRows * THEME.band.row)).panel)
       const slotCells = band.slot !== null && band.slot.type === 'Button' ? cellsOf(band.slot.props.label) + 4 : 0
       const status: StatusInput = {
         stage: stage.name,
@@ -3572,7 +3588,7 @@ export const register: Register = on => {
       const isHeaderFolded = step >= 2 && mode !== 'line'
       const headerCount = mode === 'line' || isHeaderFolded ? 1 : headerRowCount
       const crewCount = isCrewRow ? (agentRows === 0 ? 0 : 1) : crewRows
-      const panelPx = THEME.band.window - (headerCount + tabRowCount + waitRows + crewCount + noteRows) * THEME.band.row
+      const panelPx = windowPx - (headerCount + tabRowCount + waitRows + crewCount + noteRows) * THEME.band.row
       const built = isSummarized(step) ? { panel: summaryOf(), underRoomRows: 0 } : await buildPanel(panelPx)
       const roomCap = Math.max(step >= TIGHT_ROOM_STEP ? THEME.room.tightPx : THEME.room.minPx, Math.min(THEME.room.maxPx, panelPx - built.underRoomRows * THEME.band.row))
       const hasScene = showsScene && !(isSummarized(step) && open === 'room')
@@ -3604,7 +3620,7 @@ export const register: Register = on => {
       if (step === TIGHT_ROOM_STEP && !showsScene) {
         continue
       }
-      if (drawnHeight(await bandAt(step, false)) <= THEME.band.window) {
+      if (drawnHeight(await bandAt(step, false)) <= windowPx) {
         return bandAt(step, true)
       }
     }

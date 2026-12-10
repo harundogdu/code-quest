@@ -877,7 +877,9 @@ test('the filters pick what the wall draws, are not stored, and say so when noth
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await $.command.run(typed('badges'))
-  const writesBefore = store.written.length
+  // The band's own numbers are a diagnostic the store keeps; a filter is what must not be written.
+  const gameWrites = () => store.written.filter(line => !line.startsWith('band-seen=')).length
+  const writesBefore = gameWrites()
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const names = async () => [...String((await svgNamed(band, /badges earned/))?.props.source).matchAll(/font-size="13"[^>]*>([^<]+)</g)].map(match => match[1])
   expect((await band.find({ type: 'Button', key: 'filter-all' }))?.props.dimColor).toBe(false)
@@ -907,7 +909,7 @@ test('the filters pick what the wall draws, are not stored, and say so when noth
   await band.press({ key: 'filter-all' })
   expect((await names()).at(-1)).toBe('more')
   // A filter is for this session: nothing was written to the store.
-  expect(store.written.length).toBe(writesBefore)
+  expect(gameWrites()).toBe(writesBefore)
   await band.unmount()
 
   // The terminal has the filters too, as a text list.
@@ -2799,14 +2801,20 @@ test('work done before midnight in a turn that ends after it is the old day’s,
   expect(saved.streak).toBe(4)
 })
 
-test('/quest prints the numbers the host last gave the band, for a screenshot that looks wrong', async ($, on) => {
+test('/quest prints the numbers the host last gave the band, and the store keeps them per surface', async ($, on) => {
   engine(on)
-  mock.store(on)
+  const { rows } = keepStore(on, {})
   mock.clock(on, { now: NOW })
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 53 } })
   expect((await $.command.run(typed(''))).text).toMatch(/Band: vscode v[\d.]+ · 53 columns · maxRows \d+ · window \d+ rows/)
   await band.unmount()
+  const terminal = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, bodyColumns: 80 } })
+  await terminal.unmount()
+  const kept = rows.get('band-seen') as Record<string, string>
+  expect(Object.keys(kept).sort()).toEqual(['terminal', 'vscode'])
+  expect(kept.vscode).toMatch(/^vscode v[\d.]+ · 53 columns · maxRows 30 · window 30 rows/)
+  expect(kept.terminal).toContain('80 columns')
 })
 
 // ---------------------------------------------------------------- Phase 2: the room reacts
@@ -3967,4 +3975,22 @@ test('the terminal keeps the fresh chest’s last line whatever the agents take'
   const band = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, maxRows: 40, bodyColumns: 100 } })
   expect(await band.find({ type: 'Text', text: /new chest waits/ })).toBeDefined()
   await band.unmount()
+})
+
+test('a host that gives the band fewer rows gets a shorter band, never one past the px those rows show', async ($, on) => {
+  const rows = [row(1, 'Ada', 900), row(2, 'Bo', 800), row(3, 'Cy', 700), row(4, 'Harun', 600)]
+  engine(on, [], [], [], () => [], () => rows)
+  mock.store(on, { ...SPROUT, ...PLAYER })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  // Eight rows of the twelve the window was measured at.
+  const windowPx = Math.round((8 * THEME.band.window) / THEME.band.windowRows)
+  for (const view of ['full', 'quests', 'badges', 'ranks'] as const) {
+    await $.command.run(typed(view))
+    for (const columns of [49, 90]) {
+      const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 8, bodyColumns: columns } })
+      expect(heightOf(await band.drawn()), `${view} at ${columns} columns`).toBeLessThanOrEqual(windowPx)
+      await band.unmount()
+    }
+  }
 })
