@@ -648,6 +648,10 @@ const lockedByProgress = (v: View) => {
   return open
 }
 
+// What the host last handed the band, in its own units: `/quest` prints it, so a screenshot of a band that looks wrong
+// comes with the numbers the layout was made from.
+let bandSeen = ''
+
 const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null, found: readonly string[], book: string) => {
   const c = v.counts
   const owned = new Set(v.badges)
@@ -682,6 +686,7 @@ const summaryOf = (v: View, joined: Seat | null, sky: SkyEvent | null, found: re
       : `Leaderboard: playing as **${joined.name}**. \`/quest leave\` removes you.`,
     '',
     '`/quest claim` · `/quest chest` · `/quest card` · `/quest ranks` · `/quest hide` · `/quest show`',
+    ...(bandSeen === '' ? [] : ['', `Band: ${bandSeen}`]),
   ].join('\n')
 }
 
@@ -2468,6 +2473,8 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const view = e.viewport === undefined ? '' : ` · viewport ${e.viewport.columns}x${e.viewport.rows}`
+    bandSeen = `${e.surface} v${VERSION} · ${e.props.bodyColumns} columns · maxRows ${e.props.maxRows} · window ${e.props.scroll.bodyRows} rows${view}`
     if (e.props.hasSurvey || (await read($, isHidden))) {
       return next(e)
     }

@@ -2297,6 +2297,16 @@ test('work done before midnight in a turn that ends after it is the old day’s,
   expect(saved.streak).toBe(4)
 })
 
+test('/quest prints the numbers the host last gave the band, for a screenshot that looks wrong', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 53 } })
+  expect((await $.command.run(typed(''))).text).toMatch(/Band: vscode v[\d.]+ · 53 columns · maxRows \d+ · window \d+ rows/)
+  await band.unmount()
+})
+
 // ---------------------------------------------------------------- Phase 2: the room reacts
 
 const sourceOf = async (band: Drawn) => String((await roomOf(band))?.props.source)
