@@ -598,10 +598,11 @@ const badgeProgress = (id: BadgeId, v: View): Progress | null => {
       return [v.bestCombo, 25, 'calls']
     case 'unstoppable':
       return [v.bestCombo, 50, 'calls']
+    // Earned by the streak you are on, so counted from it: a best streak that broke is no part of the way there.
     case 'streak-5':
-      return [v.bestStreak, 5, 'days']
+      return [v.streak, 5, 'days']
     case 'streak-10':
-      return [v.bestStreak, 10, 'days']
+      return [v.streak, 10, 'days']
     case 'test-pilot':
       return [c.tests, 50, 'test runs']
     case 'shipper':
@@ -728,9 +729,17 @@ const nextLineOf = (v: View) => {
   }
   const { badge, progress } = next
 
-  return progress !== null && progress[0] > 0
-    ? `Next: ${badge.name}, ${progress[1] - progress[0]} more ${progress[2]}`
-    : `Next: ${badge.name}, ${badge.short}`
+  if (progress === null || progress[0] === 0) {
+    return `Next: ${badge.name}, ${badge.short}`
+  }
+  // A streak that reached its count today is awarded when the turn ends; until then nothing is left to do.
+  const left = progress[1] - progress[0]
+
+  if (left <= 0) {
+    return `Next: ${badge.name}, earned when this turn ends`
+  }
+  // A run of calls is counted from your best one, and the next run starts from nothing: say the best, not what is left.
+  return progress[2] === 'calls' ? `Next: ${badge.name}, best run ${progress[0]} of ${progress[1]} calls` : `Next: ${badge.name}, ${left} more ${progress[2]}`
 }
 
 // The header's first row, the tabs and the filter row come before the wall, each one text row. The header's other

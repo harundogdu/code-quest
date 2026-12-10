@@ -2079,6 +2079,34 @@ test('a waiting prompt and the agents at work above Ranks or Share take height f
   }
 })
 
+test('a streak badge counts from the streak you are on, not from a best one that broke', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 1000, day: '2026-12-08', streak: 2, bestStreak: 6, badges: ['first-step'] } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 120 } })
+  // Two days on: three more for Five in a row, eight for Ten in a row, whatever the best streak was.
+  expect(await band.find({ type: 'Text', text: 'Next: Five in a row, 3 more days' })).toBeDefined()
+  const wall = await svgNamed(band, /badge/i)
+  expect(String(wall?.props.source)).toContain('2/10')
+  expect(String(wall?.props.source)).not.toContain('6/10')
+  await band.unmount()
+})
+
+test('a run of calls starts again from nothing, so its Next line names the best run rather than what is left of it', async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 1000, day: '2026-12-08', streak: 1, bestStreak: 1, bestCombo: 20, badges: ['first-step'] } })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  const combo = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 120 } })
+  expect(await combo.find({ type: 'Text', text: 'Next: Flow state, best run 20 of 25 calls' })).toBeDefined()
+  await combo.unmount()
+})
+
 // ---------------------------------------------------------------- Phase 2: the room reacts
 
 const sourceOf = async (band: Drawn) => String((await roomOf(band))?.props.source)
