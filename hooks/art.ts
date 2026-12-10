@@ -55,7 +55,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.24.4'
+export const VERSION = '0.25.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with

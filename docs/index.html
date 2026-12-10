@@ -275,7 +275,7 @@
         </div>
         <div class="facts">
           <div class="card"><h3 data-i18n="c1t" style="margin-top:0">Combo</h3><p data-i18n="c1d">From the 25th tool call in a row without an error, each call that pays XP pays 1 more. A failed call starts it again.</p></div>
-          <div class="card"><h3 data-i18n="c2t" style="margin-top:0">Only what runs counts</h3><p data-i18n-html="c2d">A command earns its bonus only when it really runs and succeeds. Mentioning it, like <code>cat jest.config.js</code>, earns nothing.</p></div>
+          <div class="card"><h3 data-i18n="c2t" style="margin-top:0">Only what runs counts</h3><p data-i18n-html="c2d">A command earns its bonus only when it really runs and succeeds. Mentioning it, like <code>cat jest.config.js</code>, earns nothing. A chained command counts all it ran and pays its biggest bonus.</p></div>
         </div>
       </div>
     </div>
@@ -479,7 +479,7 @@ const TEXT = {
     thWhat: 'What you do', x1: 'Finish a turn', x2: 'A tool call, the first 100 of the day: a shell command, an edit or a subagent', x3: 'Run the tests',
     x4: 'Commit · push · build', x5: 'Open a pull request', x6: 'Earn a badge', x7: 'Claim a quest · open the daily chest',
     c1t: 'Combo', c1d: 'From the 25th tool call in a row without an error, each call that pays XP pays 1 more. A failed call starts it again.',
-    c2t: 'Only what runs counts', c2d: 'A command earns its bonus only when it really runs and succeeds. Mentioning it, like <code>cat jest.config.js</code>, earns nothing.',
+    c2t: 'Only what runs counts', c2d: 'A command earns its bonus only when it really runs and succeeds. Mentioning it, like <code>cat jest.config.js</code>, earns nothing. A chained command counts all it ran and pays its biggest bonus.',
     pvKicker: 'Privacy', pvTitle: 'Nothing leaves your machine until you ask it to.', pvSub: 'Code Quest only draws. It does not change what Claude reads, writes or runs.',
     lbT: 'Leaderboard, if you want one', lbD: '<code>/quest join &lt;nickname&gt;</code> puts you on the weekly and all-time boards. From then on the plugin sends exactly these, and nothing about your code, prompts, files or machine:',
     s1: 'your nickname', s2: 'your total XP', s3: 'your current streak', s4: 'how many badges you have', lbLeave: '<code>/quest leave</code> deletes your row from the server.',
@@ -512,7 +512,7 @@ const TEXT = {
     thWhat: 'Ne yaparsın', x1: 'Bir turu bitirmek', x2: 'Araç çağrısı, günün ilk 100’ü: shell komutu, edit ya da alt ajan', x3: 'Testleri koşmak',
     x4: 'Commit · push · build', x5: 'Pull request açmak', x6: 'Rozet kazanmak', x7: 'Görev ödülü almak · günlük sandığı açmak',
     c1t: 'Combo', c1d: 'Hatasız arka arkaya 25. araç çağrısından itibaren, XP veren her çağrı 1 fazla verir. Hata veren bir çağrı combo’yu sıfırlar.',
-    c2t: 'Yalnızca çalışan sayılır', c2d: 'Bir komut ödülünü ancak gerçekten çalışıp başarıyla biterse alır. <code>cat jest.config.js</code> gibi sadece adını anmak XP getirmez.',
+    c2t: 'Yalnızca çalışan sayılır', c2d: 'Bir komut ödülünü ancak gerçekten çalışıp başarıyla biterse alır. <code>cat jest.config.js</code> gibi sadece adını anmak XP getirmez. Zincirli bir komut çalıştırdığı her şeyi sayar, ama yalnızca en büyük ödülü verir.',
     pvKicker: 'Gizlilik', pvTitle: 'Sen istemedikçe bilgisayarından hiçbir şey çıkmaz.', pvSub: 'Code Quest yalnızca çizer. Claude’un okuduğuna, yazdığına ya da çalıştırdığına dokunmaz.',
     lbT: 'İstersen sıralama', lbD: '<code>/quest join &lt;takma ad&gt;</code> seni haftalık ve tüm zamanlar sıralamasına ekler. O andan sonra eklenti yalnızca şunları gönderir; kodun, prompt’ların, dosyaların ya da bilgisayarın hakkında hiçbir şey göndermez:',
     s1: 'takma adın', s2: 'toplam XP’n', s3: 'şu anki serin', s4: 'kaç rozetin olduğu', lbLeave: '<code>/quest leave</code> sunucudaki satırını siler.',

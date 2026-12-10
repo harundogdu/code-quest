@@ -278,6 +278,10 @@ const daysBetween = (from: string, to: string) => {
   return Math.round((noon(to) - noon(from)) / 86_400_000)
 }
 
+// A stored day is still today's when it is today, or one day ahead: a clock that moved west reads a date behind the
+// one it wrote. More than that is a wrong clock once, and the day rolls on rather than stay stuck.
+const isCurrentDay = (day: string, today: string) => day === today || (day > today && daysBetween(today, day) <= 1)
+
 // The days nobody worked between the last worked day and today: 0 when that was yesterday.
 const missedSince = (p: Profile, today: string) => (p.day === '' ? Number.POSITIVE_INFINITY : daysBetween(p.day, today) - 1)
 
@@ -285,7 +289,7 @@ const missedSince = (p: Profile, today: string) => (p.day === '' ? Number.POSITI
 // days between, or starts again. A broken streak keeps its rest days for the next one.
 const rollDay = (p: Profile, now: number): Profile => {
   const today = dayKey(now)
-  if (p.day === today) {
+  if (isCurrentDay(p.day, today)) {
     return p
   }
   const missed = missedSince(p, today)
@@ -317,7 +321,7 @@ const standingStreak = (p: Profile, now: number) => {
   const today = dayKey(now)
   const missed = missedSince(p, today)
 
-  return p.day === today || (missed >= 0 && missed <= p.rests) ? p.streak : 0
+  return isCurrentDay(p.day, today) || (missed >= 0 && missed <= p.rests) ? p.streak : 0
 }
 
 // Three quests a day, the same in every session: picked from the date.
@@ -329,7 +333,8 @@ const questsOf = (day: string): Quest[] => {
   const pool = [...QUESTS]
   const picked: Quest[] = []
   while (picked.length < QUESTS_A_DAY && pool.length > 0) {
-    seed = (seed * 1103515245 + 12345) >>> 0
+    // In 32-bit integer steps: a plain product passes 2^53, drops the seed's low bits and picks the same quest daily.
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0
     const [quest] = pool.splice(seed % pool.length, 1)
     if (quest !== undefined) {
       picked.push(quest)
@@ -474,7 +479,7 @@ const award = (g: Game, a: Award): Settled => {
 }
 
 // `isDenied`: the person refused the call, so nothing ran and nothing failed.
-type Outcome = { tool: string; isOk: boolean; isDenied: boolean; milestone: Milestone | undefined; now: number }
+type Outcome = { tool: string; isOk: boolean; isDenied: boolean; milestones: readonly Milestone[]; now: number }
 
 // From the 25th call in a row without an error, each call that pays pays 1 more: on calls worth 1 or 2 a percentage
 // would round away.
@@ -489,43 +494,46 @@ const withMood = (s: Settled, mood: Mood, now: number): Settled => ({
 })
 
 const settleTool = (g: Game, o: Outcome): Settled => {
-  const kind = o.milestone?.kind
+  const kinds = new Set(o.milestones.map(m => m.kind))
   if (!o.isOk) {
-    const hadRedTest = g.live.hadRedTest || (kind === 'tests' && !o.isDenied)
+    const hadRedTest = g.live.hadRedTest || (kinds.has('tests') && !o.isDenied)
 
     return { game: { ...g, live: { ...g.live, combo: 0, hadRedTest, mood: 'sad', moodAt: o.now, activeAt: o.now } }, fresh: [], levelUp: 0 }
   }
   const combo = g.live.combo + 1
   const isEdit = EDIT_TOOLS.has(o.tool)
-  const isGreen = kind === 'tests'
+  const isGreen = kinds.has('tests')
   const counts: Partial<Counts> = { tools: 1 }
   if (isEdit) {
     counts.edits = 1
   }
-  if (kind !== undefined) {
+  for (const kind of kinds) {
     counts[kind] = 1
   }
+  // A chained command counts all it ran, for the quests and the badges, and pays the biggest of them: a commit and a
+  // push in one line is not worth more than the same work typed as two.
+  const milestoneXp = Math.max(0, ...o.milestones.map(m => m.xp))
   const live: Live = { ...g.live, combo, hadRedTest: isGreen ? false : g.live.hadRedTest }
   const callsToday = rollDay(g.profile, o.now).today.tools + (g.live.pending.counts.tools ?? 0)
   const settled = award(
     { ...g, live },
     {
-      xp: (callsToday < TOOL_XP_CALLS_A_DAY ? toolXp(o.tool) + comboBonus(toolXp(o.tool), combo) : 0) + (o.milestone?.xp ?? 0),
+      xp: (callsToday < TOOL_XP_CALLS_A_DAY ? toolXp(o.tool) + comboBonus(toolXp(o.tool), combo) : 0) + milestoneXp,
       counts,
       combo,
       edits: isEdit ? 1 : 0,
       checks: {
         'green-light': isGreen,
         'red-to-green': isGreen && g.live.hadRedTest,
-        'first-commit': kind === 'commits',
-        'first-pr': kind === 'prs',
+        'first-commit': kinds.has('commits'),
+        'first-pr': kinds.has('prs'),
         'flow-25': combo >= 25,
         unstoppable: combo >= 50,
         'refactor-storm': g.live.turn.edits + (isEdit ? 1 : 0) >= 15,
       },
     },
   )
-  const isBig = kind !== undefined && kind !== 'builds'
+  const isBig = [...kinds].some(kind => kind !== 'builds')
 
   return withMood(settled, isBig || settled.fresh.length > 0 || settled.levelUp > 0 ? 'cheer' : 'idle', o.now)
 }
@@ -554,7 +562,7 @@ const viewOf = (g: Game, now: number) => {
   // Rest days are spent by today's first saved work, so until then the stored count stands.
   const settled = hasPending ? rollDay(profile, now) : profile
   const shown = applyGain(settled, live.pending)
-  const isToday = shown.day === dayKey(now)
+  const isToday = isCurrentDay(shown.day, dayKey(now))
   const { level, into, need } = levelOf(shown.xp)
   const today = isToday ? shown.today : EMPTY_COUNTS
   const todayXp = isToday ? shown.todayXp : 0
@@ -564,7 +572,8 @@ const viewOf = (g: Game, now: number) => {
   const quests = questsOf(dayKey(now)).map(quest => {
     const done = quest.kind === 'xp' ? todayXp : quest.kind === 'combo' ? todayCombo : today[quest.kind]
 
-    return { ...quest, done: Math.min(done, quest.target), isClaimed: claimed.includes(quest.id) }
+    // Three claims a day, whichever three: a day that already had them has none left, as claimQuests holds it.
+    return { ...quest, done: Math.min(done, quest.target), isClaimed: claimed.includes(quest.id) || claimed.length >= QUESTS_A_DAY }
   })
 
   return {
@@ -583,7 +592,7 @@ const viewOf = (g: Game, now: number) => {
     counts: shown.counts,
     badges: shown.badges,
     quests,
-    isChestReady: profile.chestDay !== dayKey(now),
+    isChestReady: !isCurrentDay(profile.chestDay, dayKey(now)),
     mood: live.mood,
     rests: settled.rests,
     restsSpentToday: settled.restedOn === dayKey(now) ? settled.restsSpent : 0,
@@ -1020,12 +1029,14 @@ const claimQuests = async ($: EngineInterface) => {
       const done = quest.kind === 'xp' ? p.todayXp : quest.kind === 'combo' ? todayCombo : p.today[quest.kind]
 
       return done >= quest.target && !p.claimed.includes(quest.id)
-    })
+    }).slice(0, Math.max(0, QUESTS_A_DAY - p.claimed.length))
     if (ready.length === 0) {
       return null
     }
     const claimed = [...p.claimed, ...ready.map(quest => quest.id)]
-    const isAll = quests.every(quest => claimed.includes(quest.id))
+    // Counted, not matched against today's three: on a day the picks change under an update, the claims made before
+    // it still count, so a day banks one rest day and pays three quests at most.
+    const isAll = claimed.length >= QUESTS_A_DAY
     const badges = isAll && !p.badges.includes('quest-master') ? ['quest-master'] : []
     const xp = ready.reduce((sum, quest) => sum + quest.reward, 0) + badges.length * BADGE_XP
     // All three in a day banks a rest day; this claim is the one that finished the set.
@@ -1053,7 +1064,7 @@ const rollChest = () => {
 const openChest = ($: EngineInterface) =>
   rewardProfile($, (p, now) => {
     const day = dayKey(now)
-    if (p.chestDay === day) {
+    if (isCurrentDay(p.chestDay, day)) {
       return null
     }
     const xp = rollChest()
@@ -2270,13 +2281,13 @@ export const register: Register = on => {
     if (ASKS_PERSON.has(tool)) {
       await raiseWait($, tool)
     }
-    let milestone: Milestone | undefined
+    let milestones: readonly Milestone[] = []
     try {
       // A background run answers at launch, before anything has passed.
       const command = e.tool === 'Bash' && e.run_in_background !== true ? unquoted(e.command) : ''
-      milestone = command === '' ? undefined : MILESTONES.find(m => m.pattern.test(command))
+      milestones = command === '' ? [] : MILESTONES.filter(m => m.pattern.test(command))
       // Said before the call runs, so the room shows the tests while they run and not after they are done.
-      await showWork($, EDIT_TOOLS.has(tool) ? 'coding' : milestone?.kind === 'tests' ? 'testing' : null)
+      await showWork($, EDIT_TOOLS.has(tool) ? 'coding' : milestones.some(m => m.kind === 'tests') ? 'testing' : null)
     } catch (error) {
       reportOnce($, error)
     }
@@ -2288,7 +2299,7 @@ export const register: Register = on => {
         tool,
         isOk: ran.deny === undefined && ran.isError !== true,
         isDenied: ran.deny !== undefined,
-        milestone,
+        milestones,
         now: await $.clock.now(),
       }
       await settle($, g => settleTool(g, outcome))

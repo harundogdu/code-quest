@@ -2169,6 +2169,71 @@ test('a refused test run is not a red test, so the next green one does not earn 
   expect((await $.command.run(typed(''))).text).not.toContain('🏆 Red to green')
 })
 
+test('a chained command counts all it ran, for the quests and the badges, and pays only the biggest of them', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'git add -A && git commit -m "x" && git push' })
+  await $.tool.call({ tool: 'Bash', command: 'yarn build && yarn test' })
+  const summary = (await $.command.run(typed(''))).text
+  expect(summary).toContain('Tests 1 · Commits 1 · Pushes 1 · PRs 0 · Builds 1')
+  // Two Bash calls (1 each), the commit's 15 and the test's 15, the First commit and Green light badges (25 each):
+  // the push and the build are counted and not paid on top.
+  expect(summary).toContain('82 XP in total')
+})
+
+test('the three quests change from day to day: no quest is one of them every day', { timeoutMs: 30_000 }, async ($, on) => {
+  engine(on)
+  mock.store(on, { profile: { xp: 0, day: '2026-12-08', streak: 1, bestStreak: 1 } })
+  const clock = mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  let withoutTests = 0
+  for (let d = 9; d < 15; d += 1) {
+    await clock.set(new Date(2026, 11, d, 10, 0).getTime())
+    if (!((await $.command.run(typed(''))).text ?? '').includes('Run the tests 3 times')) {
+      withoutTests += 1
+    }
+  }
+  // Fairly, about 4 days in 6 leave it out; the old picker chose it every day.
+  expect(withoutTests).toBeGreaterThanOrEqual(2)
+})
+
+test('a day pays three quests at most, even when an update changes the day’s three after some were claimed', async ($, on) => {
+  engine(on)
+  const full = { turns: 99, tools: 99, edits: 99, tests: 99, commits: 99, pushes: 99, prs: 99, builds: 99 }
+  // Claimed under the old picks: three ids today's list does not have.
+  keepStore(on, { profile: { xp: 1000, day: '2026-12-08', todayXp: 999, streak: 1, bestStreak: 1, today: full, todayCombo: 99, claimed: ['old-a', 'old-b', 'old-c'], rests: 0, badges: ['quest-master'] } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect((await $.command.run(typed('claim'))).text).toBe('No finished quest to claim yet.')
+  expect((await $.command.run(typed(''))).text).toContain('Rest days: 0 of 2')
+})
+
+test('a local date one day behind the stored day keeps the streak and the day, and the chest stays shut', async ($, on) => {
+  engine(on)
+  keepStore(on, { profile: { xp: 500, day: '2026-12-09', streak: 7, bestStreak: 7, chestDay: '2026-12-09', badges: ['first-step'] } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect((await $.command.run(typed('chest'))).text).toContain('empty until tomorrow')
+  await $.turn.start({ text: '', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  expect((await $.command.run(typed(''))).text).toContain('Streak: 7 days')
+})
+
+test('a stored day years ahead, from a wrong clock once, does not freeze the streak or keep the chest shut', async ($, on) => {
+  engine(on)
+  keepStore(on, { profile: { xp: 500, day: '2030-01-01', streak: 9, bestStreak: 9, chestDay: '2030-01-01', badges: ['first-step'] } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  expect((await $.command.run(typed('chest'))).text).toContain('The chest held')
+  await $.turn.start({ text: '', turnId: 't1' })
+  await $.turn.complete(answered('t1'))
+  expect((await $.command.run(typed(''))).text).toContain('Streak: 1 days')
+})
+
 // ---------------------------------------------------------------- Phase 2: the room reacts
 
 const sourceOf = async (band: Drawn) => String((await roomOf(band))?.props.source)

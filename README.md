@@ -132,8 +132,8 @@ what the new one saved.
   `cq2203000000020ie`. A friend presses "Visit a friend" and pastes it, or runs
   `/quest visit <code>`, and sees your room in their band until they press Back home or send their next prompt.
   Nothing of theirs is changed or saved.
-- **Daily quests.** Three a day, the same three for everyone. Once any are done, one button in the quests panel
-  claims them all.
+- **Daily quests.** Three a day, the same three for everyone on the same version. Once any are done, one button in
+  the quests panel claims them all. A day pays three quests at most.
 - **Rest days.** Claim all three quests in a day to bank a rest day, up to two. When you miss a day, a banked rest
   day covers it and your streak goes on. A gap longer than your rest days starts the streak again, and you keep the
   rest days for the next one.
@@ -176,8 +176,10 @@ what the new one saved.
   the chest still do, so a long day climbs a level, not five.
 - **Only what runs counts.** A command earns its bonus only when it really runs and succeeds. Mentioning it
   (`cat jest.config.js`, `echo "git commit"`) or asking for `--help` earns nothing. A failing test earns nothing
-  either, but making it pass in the same session earns the Red to green badge. A command run in the background earns
-  no bonus, since its result is not known when the call returns.
+  either, but making it pass in the same session earns the Red to green badge; a run you refuse is not a failing one.
+  A command run in the background earns no bonus, since its result is not known when the call returns. Text written
+  through a heredoc (`cat > file <<EOF`) is not a command. A chained command (`git commit -m x && git push`) counts
+  everything it ran for the quests and badges, and pays the biggest bonus among them.
 - **Levels.** Each level takes 50 XP more than the one before: 100 XP from Lv 1 to 2, 150 from Lv 2 to 3, and so on.
   Titles run from Intern to Legend at Lv 30.
 - **Streak.** Any day you work with Claude counts.
