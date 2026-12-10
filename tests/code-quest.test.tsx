@@ -317,6 +317,39 @@ test('a mention or a background run earns no milestone, a real run does', async 
   expect(loud.text).toContain('- 🏆 PR hunter')
 })
 
+test('the other toolchains’ test and build commands count, and their mentions and help pages do not', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  for (const command of ['cargo test --help', 'which pytest', 'grep -rn "go test" .', 'cat Makefile', 'mvn --version', 'go testdata/x', 'make tests-report']) {
+    await $.tool.call({ tool: 'Bash', command })
+  }
+  expect((await $.command.run(typed(''))).text).toContain('Tests 0 · Commits 0 · Pushes 0 · PRs 0 · Builds 0')
+  const tests = [
+    'go test ./...',
+    'cargo test',
+    'cargo nextest run',
+    'python -m pytest -q',
+    'uv run pytest tests/',
+    'python3 -m unittest discover',
+    'mvn -q clean test',
+    './gradlew clean test',
+    'bundle exec rspec',
+    'yarn workspace web test',
+    'pnpm --filter api test',
+    'make test',
+    'vendor/bin/phpunit',
+  ]
+  const builds = ['go build ./...', 'cargo build --release', 'mvn -B clean package', './gradlew build', 'swift build', 'yarn workspace web build']
+  for (const command of [...tests, ...builds]) {
+    await $.tool.call({ tool: 'Bash', command })
+  }
+  expect((await $.command.run(typed(''))).text).toContain(`Tests ${tests.length} · Commits 0 · Pushes 0 · PRs 0 · Builds ${builds.length}`)
+})
+
 test('a v1 profile survives, and a fifth day in a row after midnight earns its badges', async ($, on) => {
   engine(on)
   // What v0.1 stored: no today, quests or chest fields.

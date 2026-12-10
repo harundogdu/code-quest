@@ -127,16 +127,23 @@ const MILESTONES: readonly Milestone[] = [
   {
     kind: 'tests',
     xp: 15,
+    // JS, .NET and Python first, then the other toolchains' own test commands. Maven and Gradle take their goals after
+    // flags and `clean`; a workspace or filter names its package before the script.
     pattern: startsWith(
-      String.raw`(?:(?:npx|bunx)\s+|(?:yarn|pnpm|bun)\s+(?:run\s+)?)?(?:vitest|jest|pytest)\b` +
-        String.raw`|(?:yarn|npm|pnpm|bun)\s+(?:run\s+)?test\b|(?:npx\s+)?(?:dotnet|playwright|claude\s+plugin)\s+test\b`,
+      String.raw`(?:(?:npx|bunx)\s+|(?:yarn|pnpm|bun)\s+(?:run\s+)?|(?:uv|poetry|pipenv)\s+run\s+|python3?\s+-m\s+)?(?:vitest|jest|pytest)\b` +
+        String.raw`|(?:yarn|npm|pnpm|bun)\s+(?:(?:workspace|--filter|-F|-w)\s+\S+\s+)?(?:run\s+)?test\b|(?:npx\s+)?(?:dotnet|playwright|claude\s+plugin)\s+test\b` +
+        String.raw`|(?:go|cargo|deno|swift|mix|make)\s+test\b|cargo\s+nextest\s+run\b|python3?\s+-m\s+unittest\b` +
+        String.raw`|(?:mvn|\.\/mvnw)\s+(?:(?:-\S+|clean)\s+)*(?:test|verify)\b|(?:gradle|\.\/gradlew)\s+(?:(?:-\S+|clean)\s+)*test\b` +
+        String.raw`|(?:bundle\s+exec\s+)?(?:rspec\b|rails\s+test\b)|(?:vendor\/bin\/)?phpunit\b`,
     ),
   },
   {
     kind: 'builds',
     xp: 10,
     pattern: startsWith(
-      String.raw`(?:yarn|npm|pnpm|bun)\s+(?:run\s+)?build\b|dotnet\s+build\b|(?:npx\s+)?tsc\s+(?:-p|-b|--build|--noEmit)\b`,
+      String.raw`(?:yarn|npm|pnpm|bun)\s+(?:(?:workspace|--filter|-F|-w)\s+\S+\s+)?(?:run\s+)?build\b|(?:dotnet|go|cargo|swift)\s+build\b` +
+        String.raw`|(?:npx\s+)?tsc\s+(?:-p|-b|--build|--noEmit)\b|(?:mvn|\.\/mvnw)\s+(?:(?:-\S+|clean)\s+)*(?:package|install|compile)\b` +
+        String.raw`|(?:gradle|\.\/gradlew)\s+(?:(?:-\S+|clean)\s+)*(?:build|assemble)\b|make\s+build\b`,
     ),
   },
 ]

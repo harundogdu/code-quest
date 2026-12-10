@@ -161,10 +161,10 @@ what the new one saved.
 | --- | --- |
 | Finish a turn | 3 |
 | Make a tool call (the first 100 of the day) | 1 for a shell command, 2 for an edit or a subagent; reading and searching earn nothing |
-| Run the tests (`yarn test`, `npx vitest`, `pytest`, `dotnet test` and the like) | +15 |
+| Run the tests (`yarn test`, `npx vitest`, `pytest`, `dotnet test`, `go test`, `cargo test`, `mvn test`, `rspec` and the like) | +15 |
 | Commit | +15 |
 | Push | +10 |
-| Build (`yarn build`, `dotnet build`, `tsc -p`) | +10 |
+| Build (`yarn build`, `dotnet build`, `tsc -p`, `go build`, `cargo build`, `gradle build` and the like) | +10 |
 | Open a pull request (`gh pr create`, `az repos pr create`) | +25 |
 | Earn a badge | +25 |
 | Claim a quest | 25 to 60 |
