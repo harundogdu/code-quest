@@ -113,8 +113,12 @@ const NOT_A_LOOK = String.raw`(?![^;&|\n]*\s--(?:version|help)\b)`
 const GIT = String.raw`git\s+(?:-[Cc]\s+\S+\s+)*`
 const startsWith = (body: string) => new RegExp(`${AT}(?:${body})${NOT_A_LOOK}`)
 
-// Quoted text is what a command says, not what it runs: `echo "yarn test"` runs no tests.
-const unquoted = (command: string) => command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "''")
+// Quoted text is what a command says, not what it runs: `echo "yarn test"` runs no tests. A heredoc's body is text
+// written into a file or a pipe, so it goes first, up to its closing word; what follows that word still runs.
+const unquoted = (command: string) =>
+  command
+    .replace(/<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2(?!\w)/g, '$3')
+    .replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "''")
 
 const MILESTONES: readonly Milestone[] = [
   { kind: 'prs', xp: 25, pattern: startsWith(String.raw`(?:az\s+repos|gh)\s+pr\s+create\b`) },
@@ -469,7 +473,8 @@ const award = (g: Game, a: Award): Settled => {
   }
 }
 
-type Outcome = { tool: string; isOk: boolean; milestone: Milestone | undefined; now: number }
+// `isDenied`: the person refused the call, so nothing ran and nothing failed.
+type Outcome = { tool: string; isOk: boolean; isDenied: boolean; milestone: Milestone | undefined; now: number }
 
 // From the 25th call in a row without an error, each call that pays pays 1 more: on calls worth 1 or 2 a percentage
 // would round away.
@@ -486,7 +491,7 @@ const withMood = (s: Settled, mood: Mood, now: number): Settled => ({
 const settleTool = (g: Game, o: Outcome): Settled => {
   const kind = o.milestone?.kind
   if (!o.isOk) {
-    const hadRedTest = g.live.hadRedTest || kind === 'tests'
+    const hadRedTest = g.live.hadRedTest || (kind === 'tests' && !o.isDenied)
 
     return { game: { ...g, live: { ...g.live, combo: 0, hadRedTest, mood: 'sad', moodAt: o.now, activeAt: o.now } }, fresh: [], levelUp: 0 }
   }
@@ -553,7 +558,8 @@ const viewOf = (g: Game, now: number) => {
   const { level, into, need } = levelOf(shown.xp)
   const today = isToday ? shown.today : EMPTY_COUNTS
   const todayXp = isToday ? shown.todayXp : 0
-  const todayCombo = Math.max(isToday ? shown.todayCombo : 0, live.combo)
+  // Today's calls already carry the run into the pending gain; a run that began before midnight is yesterday's.
+  const todayCombo = isToday ? shown.todayCombo : 0
   const claimed = isToday ? shown.claimed : []
   const quests = questsOf(dayKey(now)).map(quest => {
     const done = quest.kind === 'xp' ? todayXp : quest.kind === 'combo' ? todayCombo : today[quest.kind]
@@ -904,7 +910,10 @@ const flush = ($: EngineInterface) =>
         const rolled = rollDay(p, now)
         box.spent = restsSpentBy(p, rolled)
 
-        return applyGain(rolled, taken)
+        // A badge another session saved first is listed once, and so it is paid once.
+        const paid = taken.badges.filter(id => p.badges.includes(id)).length * BADGE_XP
+
+        return applyGain(rolled, { ...taken, xp: taken.xp - paid })
       },
       kept => update($, game, g => ({ profile: kept, live: { ...g.live, pending: subtractGain(g.live.pending, taken) } })).then(() => undefined),
     )
@@ -2278,6 +2287,7 @@ export const register: Register = on => {
       const outcome: Outcome = {
         tool,
         isOk: ran.deny === undefined && ran.isError !== true,
+        isDenied: ran.deny !== undefined,
         milestone,
         now: await $.clock.now(),
       }

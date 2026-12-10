@@ -2107,6 +2107,68 @@ test('a run of calls starts again from nothing, so its Next line names the best 
   await combo.unmount()
 })
 
+// ---------------------------------------------------------------- what counts, counted once
+
+test('a heredoc body is text, not commands: only what runs after its closing word counts', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: "cat > README.md <<'EOF'\n# Dev\n\nnpm test\nnpm run build\ngit commit -m x\nEOF" })
+  expect((await $.command.run(typed(''))).text).toContain('Tests 0 · Commits 0 · Pushes 0 · PRs 0 · Builds 0')
+  // The closing word ends the body: the next line is a command again.
+  await $.tool.call({ tool: 'Bash', command: "cat > notes.md <<EOF\nyarn build\nEOF\nnpm test" })
+  expect((await $.command.run(typed(''))).text).toContain('Tests 1 · Commits 0 · Pushes 0 · PRs 0 · Builds 0')
+})
+
+test('a badge another session saved first is paid once', async ($, on) => {
+  engine(on)
+  const { rows } = keepStore(on, { profile: { xp: 500, day: '2026-12-08', streak: 1, bestStreak: 1, badges: [] } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  // The other session's turn ended first: First step and its 25 XP, with the turn's 3, are already saved.
+  rows.set('profile', { xp: 528, day: '2026-12-08', streak: 1, bestStreak: 1, badges: ['first-step'], counts: { turns: 1 }, today: { turns: 1 }, todayXp: 28 })
+  await $.turn.complete(answered('t1'))
+  // This turn adds its own 3, and not First step's 25 a second time.
+  expect((await $.command.run(typed(''))).text).toContain('531 XP in total')
+})
+
+test('after midnight a combo run from the night before does not show the combo quest as ready', async ($, on) => {
+  engine(on)
+  keepStore(on, { profile: { xp: 0, day: '2026-12-09', streak: 1, bestStreak: 1, badges: [] } })
+  const clock = mock.clock(on, { now: new Date(2026, 11, 9, 23, 50).getTime() })
+  on('tool.call', () => ({ result: {} }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  for (let i = 0; i < 25; i += 1) {
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+  }
+  await $.turn.complete(answered('t1'))
+  await clock.set(new Date(2026, 11, 10, 0, 5).getTime())
+  const summary = (await $.command.run(typed(''))).text ?? ''
+  expect(summary).toContain('Reach a 20 combo')
+  // The band and the claim agree: what is shown ready can be claimed, and what cannot is not shown ready.
+  const isShownReady = summary.includes('🎁 Reach a 20 combo')
+  const claimed = (await $.command.run(typed('claim'))).text ?? ''
+  expect(!claimed.includes('No finished quest')).toBe(isShownReady)
+})
+
+test('a refused test run is not a red test, so the next green one does not earn Red to green', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  let n = 0
+  on('tool.call', () => (n++ === 0 ? { deny: 'not allowed' } : { result: {} }))
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: '', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'yarn test' })
+  await $.tool.call({ tool: 'Bash', command: 'yarn test' })
+  expect((await $.command.run(typed(''))).text).not.toContain('🏆 Red to green')
+})
+
 // ---------------------------------------------------------------- Phase 2: the room reacts
 
 const sourceOf = async (band: Drawn) => String((await roomOf(band))?.props.source)
