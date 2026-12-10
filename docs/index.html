@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code Quest · a cozy room above your Claude Code prompt</title>
+<meta name="description" content="A Claude Code plugin: a little room above your prompt that reacts to your real edits, tests, commits and builds. No model tokens, nothing sent unless you join the leaderboard.">
+<style>
+  :root {
+    --base: #131312; --card: #1c1b19; --elevated: #242320; --line: rgba(255,255,255,.08); --line2: rgba(255,255,255,.12);
+    --ink: #f2efe9; --muted: #9c968c; --terracotta: #e8925c; --amber: #f5b041; --green: #6fcf97; --sky: #8fb4d8;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--base); color: var(--ink); font: 15px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  a { color: inherit; text-decoration: none; }
+  code, .mono { font-family: var(--mono); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
+  .narrow { max-width: 960px; }
+
+  /* nav */
+  header.nav { position: sticky; top: 0; z-index: 20; backdrop-filter: blur(10px); background: rgba(19,19,18,.82); border-bottom: 1px solid var(--line); }
+  .nav .wrap { height: 60px; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+  .brand .logo { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; background: rgba(232,146,92,.14); border: 1px solid rgba(232,146,92,.3); }
+  .chip { font: 600 11px var(--mono); padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid var(--line); color: var(--muted); }
+  .links { display: flex; gap: 26px; font-size: 14px; color: var(--muted); }
+  .links a:hover { color: var(--ink); }
+  .right { display: flex; align-items: center; gap: 10px; }
+  .seg { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--card); border: 1px solid var(--line); }
+  .seg button { border: 0; background: none; padding: 4px 10px; border-radius: 7px; font-size: 12px; color: var(--muted); }
+  .seg button.on { background: var(--elevated); color: var(--ink); font-weight: 600; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 11px; padding: 8px 14px; font-size: 13px; font-weight: 650; background: var(--terracotta); color: #1b1410; }
+  .btn:hover { filter: brightness(1.08); }
+
+  /* hero */
+  .hero { padding: 72px 0 40px; text-align: center; background: radial-gradient(60% 420px at 50% 0, rgba(232,146,92,.12), transparent 75%); }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); font: 12px var(--mono); color: var(--terracotta); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  h1 { font-size: clamp(34px, 6vw, 60px); line-height: 1.08; letter-spacing: -.02em; margin: 22px auto 18px; max-width: 780px; }
+  .lede { color: var(--muted); font-size: clamp(15px, 2vw, 18px); max-width: 640px; margin: 0 auto; }
+  .install { max-width: 640px; margin: 28px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 8px 8px 16px; border-radius: 16px; background: var(--card); border: 1px solid var(--line2); box-shadow: 0 20px 60px rgba(0,0,0,.4); }
+  .install code { font-size: 13px; white-space: nowrap; overflow-x: auto; text-align: left; }
+  .install code b { color: var(--terracotta); font-weight: 400; margin-right: 8px; }
+  .note { margin-top: 10px; font: 12px var(--mono); color: rgba(156,150,140,.85); }
+  .note a { text-decoration: underline; text-underline-offset: 3px; }
+
+  /* demo */
+  .demo { margin-top: 56px; text-align: left; }
+  .controls { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; padding: 12px; border-radius: 16px; background: rgba(28,27,25,.9); border: 1px solid var(--line); }
+  .control { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .label { font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+  .pills button { border: 1px solid var(--line); background: var(--base); color: var(--muted); border-radius: 8px; padding: 4px 10px; font-size: 12px; }
+  .pills button:hover { color: var(--ink); }
+  .pills button.on { background: rgba(232,146,92,.15); border-color: rgba(232,146,92,.45); color: var(--terracotta); }
+  .frame { margin-top: 14px; border-radius: 22px; background: #161514; border: 1px solid var(--line2); box-shadow: 0 28px 80px rgba(0,0,0,.6); overflow: hidden; }
+  .chrome { display: flex; align-items: center; justify-content: space-between; padding: 11px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+  .lights { display: flex; align-items: center; gap: 7px; }
+  .lights i { width: 10px; height: 10px; border-radius: 50%; }
+  .lights { min-width: 0; }
+  .lights span { margin-left: 8px; font: 11px var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tok { white-space: nowrap; font: 10px var(--mono); padding: 2px 8px; border-radius: 6px; color: var(--green); background: rgba(111,207,151,.1); border: 1px solid rgba(111,207,151,.25); }
+  .inside { padding: 16px; display: grid; gap: 12px; }
+  .band { border-radius: 14px; background: #171717; border: 1px solid #3c3c3c; overflow: hidden; }
+  .bhead { padding: 10px 14px; display: grid; gap: 7px; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .grow { flex: 1; }
+  .pill { font-size: 12.5px; padding: 1px 7px; border-radius: 6px; background: #28282d; white-space: nowrap; }
+  .lv { color: var(--terracotta); background: #3f312d; font-weight: 700; }
+  .title { font-weight: 700; font-size: 13.5px; }
+  .combo { color: var(--amber); font-weight: 700; }
+  .ctx { font-family: var(--mono); color: #9a9a9a; }
+  .hbtn { font-size: 12px; padding: 1px 9px; border-radius: 4px; border: 1px solid #3c3c3c; background: none; color: #cfcfcf; }
+  .hbtn.on { background: #0e639c; border-color: #0e639c; color: #fff; }
+  .bar { flex: 1; min-width: 60px; height: 8px; border-radius: 4px; background: #3a3a3d; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--terracotta), var(--amber)); transition: width .4s; }
+  .fig { font: 12px var(--mono); color: #9a9a9a; white-space: nowrap; }
+  .state { font-size: 12px; display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px; border-radius: 6px; background: #28282d; }
+  .state i { width: 7px; height: 7px; border-radius: 50%; }
+  .tabs { padding: 0 14px 8px; }
+  .room { display: block; width: 100%; height: auto; background: #171717; }
+  .parts { padding: 10px 14px 12px; }
+  .parts .hint { font-size: 11.5px; color: var(--muted); width: 100%; margin-top: 2px; }
+  .mini { padding: 8px 14px; }
+  .prompt { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px; border-radius: 14px; background: var(--card); border: 1px solid var(--line); color: rgba(156,150,140,.75); font-size: 13px; }
+  .send { width: 24px; height: 24px; border-radius: 7px; background: var(--terracotta); color: #1b1410; display: grid; place-items: center; font-weight: 700; }
+  .term { margin: 0; padding: 18px 20px; background: #10100f; font: 13px/1.55 var(--mono); white-space: pre; overflow-x: auto; color: #d6d3cc; }
+  .term .dim { color: #77736b; }
+  .term .b { font-weight: 700; }
+  .caption { margin: 10px 4px 0; font-size: 12.5px; color: var(--muted); }
+  [hidden] { display: none !important; }
+
+  /* sections */
+  section.block { padding: 80px 0; border-top: 1px solid var(--line); }
+  .kicker { font: 12px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--terracotta); }
+  h2 { font-size: clamp(24px, 3.4vw, 32px); letter-spacing: -.01em; line-height: 1.2; margin: 10px 0 12px; max-width: 680px; }
+  .sub { color: var(--muted); max-width: 680px; margin: 0; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 34px; }
+  .card { padding: 22px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); }
+  .card:hover { border-color: rgba(232,146,92,.3); }
+  .ico { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 18px; background: rgba(255,255,255,.05); border: 1px solid var(--line); }
+  .card h3 { font-size: 15.5px; margin: 14px 0 6px; }
+  .card p { margin: 0; font-size: 14px; color: var(--muted); }
+  .card code, .sub code, td code { font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--base); border: 1px solid var(--line); color: var(--ink); }
+  .two { display: grid; grid-template-columns: 3fr 2fr; gap: 18px; margin-top: 34px; align-items: start; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font: 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  td:last-child { font-family: var(--mono); color: var(--amber); white-space: nowrap; }
+  .facts { display: grid; gap: 12px; }
+  .facts .card p + p { margin-top: 8px; }
+  .send-list { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+  .send-list li::before { content: "✓"; color: var(--green); margin-right: 8px; }
+  .trust { padding: 44px 0; border-top: 1px solid var(--line); background: rgba(28,27,25,.4); }
+  .trust .grid { margin-top: 0; }
+  .trust .item { display: flex; gap: 12px; }
+  .trust .badge { width: 36px; height: 36px; flex: none; border-radius: 11px; display: grid; place-items: center; font: 700 12px var(--mono); }
+  .trust h3 { font-size: 14px; margin: 0; }
+  .trust p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+  footer { padding: 36px 0; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+  footer .wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }
+  .flinks { display: flex; gap: 8px; flex-wrap: wrap; }
+  .flinks a, .flinks button { font: 11.5px var(--mono); padding: 6px 12px; border-radius: 9px; background: var(--card); border: 1px solid var(--line); }
+  .toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 12px); opacity: 0; pointer-events: none; padding: 9px 16px; border-radius: 11px; background: var(--elevated); border: 1px solid var(--line2); font-size: 12.5px; transition: .2s; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 860px) {
+    .links { display: none; }
+    .grid { grid-template-columns: 1fr 1fr; }
+    .two { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr; }
+    .install { flex-direction: column; align-items: stretch; padding: 10px; }
+    .install code { padding: 4px 2px; }
+    .nav .chip { display: none; }
+    .controls { flex-direction: column; }
+    .inside { padding: 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .bar i { transition: none; } }
+</style>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap">
+    <a href="#top" class="brand"><span class="logo">🌱</span><span>code-quest</span><span class="chip" id="version"></span></a>
+    <nav class="links">
+      <a href="#demo" data-i18n="navDemo">Live demo</a>
+      <a href="#features" data-i18n="navFeatures">Features</a>
+      <a href="#xp" data-i18n="navXp">How XP works</a>
+      <a href="#privacy" data-i18n="navPrivacy">Privacy</a>
+    </nav>
+    <div class="right">
+      <div class="seg" role="group" aria-label="Language">
+        <button id="lang-en" class="on" onclick="setLang('en')">EN</button>
+        <button id="lang-tr" onclick="setLang('tr')">TR</button>
+      </div>
+      <a href="#top" class="btn" data-i18n="navInstall">Install</a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap">
+      <span class="eyebrow"><span class="dot"></span><span data-i18n="eyebrow">Claude Code plugin · 0 model tokens · local-first</span></span>
+      <h1 data-i18n="heroTitle">Turn every Claude Code session into a cozy little RPG.</h1>
+      <p class="lede" data-i18n="heroSub">A small room above your prompt that reacts to the work you already do: edits, tests, commits and builds. Daily quests, a streak that survives a day off, and a leaderboard only if you want one.</p>
+      <div class="install">
+        <code><b>$</b>/plugin install code-quest --marketplace harundogdu/code-quest</code>
+        <button class="btn" onclick="copyInstall(this)"><span data-i18n="copy">Copy</span></button>
+      </div>
+      <p class="note"><span data-i18n="heroNote">Runs in the terminal, VS Code and the desktop app · free and open source</span> · <a href="https://github.com/harundogdu/code-quest#install" target="_blank" rel="noopener" data-i18n="desktopHow">desktop app steps</a></p>
+
+      <div class="demo" id="demo">
+        <div class="controls">
+          <div class="control"><span class="label" data-i18n="ctlView">View</span>
+            <div class="pills" id="ctl-view">
+              <button data-v="full" class="on">Full</button><button data-v="room">Room</button><button data-v="line">1-Line</button><button data-v="term" data-i18n="terminal">Terminal</button>
+            </div>
+          </div>
+          <div class="control"><span class="label" data-i18n="ctlAgent">Agent</span>
+            <div class="pills" id="ctl-agent">
+              <button data-v="idle" class="on">Idle</button><button data-v="coding">Coding</button><button data-v="testing">Testing</button><button data-v="done">Done</button>
+            </div>
+          </div>
+          <div class="control"><span class="label" data-i18n="ctlLevel">Level</span>
+            <div class="pills" id="ctl-level">
+              <button data-v="1">1</button><button data-v="6" class="on">6</button><button data-v="12">12</button><button data-v="21">21</button><button data-v="30">30</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="frame">
+          <div class="chrome">
+            <div class="lights"><i style="background:#ff5f56"></i><i style="background:#ffbd2e"></i><i style="background:#27c93f"></i><span id="frame-title">Claude Code · ~/projects/app</span></div>
+            <span class="tok" data-i18n="zeroTok">0 model tokens</span>
+          </div>
+
+          <div class="inside" id="gui">
+            <div class="band">
+              <div class="bhead" id="bhead">
+                <div class="row">
+                  <span class="pill lv" id="h-lv"></span><span class="title" id="h-title"></span><span class="grow"></span>
+                  <span class="pill" id="h-pace"></span><span class="pill ctx" id="h-ctx">ctx 24%</span>
+                  <button class="hbtn">↗</button>
+                  <span class="row" style="gap:4px" id="h-switch"><button class="hbtn on" data-v="full">Full</button><button class="hbtn" data-v="room">Room</button><button class="hbtn" data-v="line">1-Line</button></span>
+                </div>
+                <div class="row"><span class="bar"><i id="h-bar"></i></span><span class="fig" id="h-fig"></span><span class="state" id="h-state"></span></div>
+              </div>
+              <div class="row tabs" id="tabs"><button class="hbtn on">Room</button><button class="hbtn">Quests 1/3</button><button class="hbtn">Badges 6/15</button><button class="hbtn">Ranks</button><span class="grow"></span><button class="hbtn">Visit a friend</button></div>
+              <div class="row mini" id="mini" hidden></div>
+              <img class="room" id="room" alt="">
+              <div class="row parts" id="parts"></div>
+            </div>
+            <div class="prompt"><span data-i18n="promptPh">Ask Claude to fix the failing test…</span><span class="send">↑</span></div>
+          </div>
+
+          <pre class="term" id="term" hidden></pre>
+        </div>
+        <p class="caption" data-i18n="caption">This is the plugin's own drawing code running in your browser, at your local time. Press a part under the room to try its choices.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="features">
+    <div class="wrap narrow">
+      <span class="kicker" data-i18n="featKicker">Built for focus</span>
+      <h2 data-i18n="featTitle">Playful when you glance up. Quiet while you work.</h2>
+      <div class="grid">
+        <div class="card"><div class="ico">⚡</div><h3 data-i18n="f1t">Reacts to real work</h3><p data-i18n="f1d">Plugin hooks watch the tool calls Claude Code already makes. The room types while Claude edits, leans in while tests run and cheers when a turn ends. It never calls the model.</p></div>
+        <div class="card"><div class="ico">📐</div><h3 data-i18n="f2t">Three heights</h3><p data-i18n-html="f2d">Full, Room or a single line, with the switch or <code>/quest full</code>, <code>room</code>, <code>line</code>. <code>/quest ctx</code> adds how full the context window is.</p></div>
+        <div class="card"><div class="ico">🛡️</div><h3 data-i18n="f3t">A streak that forgives</h3><p data-i18n="f3d">Claim all three daily quests to bank a rest day, up to two. Miss a day and a rest day carries your streak over it.</p></div>
+        <div class="card"><div class="ico">🏅</div><h3 data-i18n="f4t">Badges and keepsakes</h3><p data-i18n="f4d">Fifteen badges from your first green test to a ten-day streak, and a daily chest with ten keepsakes to collect, from a rubber duck to a dragon egg.</p></div>
+        <div class="card"><div class="ico">🌙</div><h3 data-i18n="f5t">A sky you share</h3><p data-i18n="f5d">The window follows your local time and the real moon. Everyone sees the same meteor showers, rare sights and visitors on the sill on the same day.</p></div>
+        <div class="card"><div class="ico">⌨️</div><h3 data-i18n="f6t">Terminal, VS Code, desktop</h3><p data-i18n="f6d">The drawn room in VS Code and the desktop app; in the terminal, text rows that fit the height Claude Code gives them and respect NO_COLOR.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="xp">
+    <div class="wrap narrow">
+      <span class="kicker" data-i18n="xpKicker">How XP works</span>
+      <h2 data-i18n="xpTitle">Your work carries the level, not the number of tool calls.</h2>
+      <p class="sub" data-i18n="xpSub">Each level takes 50 XP more than the one before: 100 from Lv 1 to 2, 150 from Lv 2 to 3, and so on, with titles from Intern to Legend at Lv 30.</p>
+      <div class="two">
+        <div class="card" style="padding:6px 8px">
+          <table>
+            <thead><tr><th data-i18n="thWhat">What you do</th><th>XP</th></tr></thead>
+            <tbody>
+              <tr><td data-i18n="x1">Finish a turn</td><td>3</td></tr>
+              <tr><td data-i18n="x2">A tool call, the first 100 of the day: a shell command, an edit or a subagent</td><td>1 · 2 · 2</td></tr>
+              <tr><td data-i18n="x3">Run the tests</td><td>+15</td></tr>
+              <tr><td data-i18n="x4">Commit · push · build</td><td>+15 · +10 · +10</td></tr>
+              <tr><td data-i18n="x5">Open a pull request</td><td>+25</td></tr>
+              <tr><td data-i18n="x6">Earn a badge</td><td>+25</td></tr>
+              <tr><td data-i18n="x7">Claim a quest · open the daily chest</td><td>25–60 · 10–50</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="facts">
+          <div class="card"><h3 data-i18n="c1t" style="margin-top:0">Combo</h3><p data-i18n="c1d">From the 25th tool call in a row without an error, each call that pays XP pays 1 more. A failed call starts it again.</p></div>
+          <div class="card"><h3 data-i18n="c2t" style="margin-top:0">Only what runs counts</h3><p data-i18n-html="c2d">A command earns its bonus only when it really runs and succeeds. Mentioning it, like <code>cat jest.config.js</code>, earns nothing.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="privacy">
+    <div class="wrap narrow">
+      <span class="kicker" style="color:var(--green)" data-i18n="pvKicker">Privacy</span>
+      <h2 data-i18n="pvTitle">Nothing leaves your machine until you ask it to.</h2>
+      <p class="sub" data-i18n="pvSub">Code Quest only draws. It does not change what Claude reads, writes or runs.</p>
+      <div class="two">
+        <div class="card">
+          <h3 style="margin-top:0" data-i18n="lbT">Leaderboard, if you want one</h3>
+          <p data-i18n-html="lbD"><code>/quest join &lt;nickname&gt;</code> puts you on the weekly and all-time boards. From then on the plugin sends exactly these, and nothing about your code, prompts, files or machine:</p>
+          <ul class="send-list">
+            <li data-i18n="s1">your nickname</li><li data-i18n="s2">your total XP</li><li data-i18n="s3">your current streak</li><li data-i18n="s4">how many badges you have</li>
+          </ul>
+          <p style="margin-top:12px" data-i18n-html="lbLeave"><code>/quest leave</code> deletes your row from the server.</p>
+        </div>
+        <div class="facts">
+          <div class="card"><h3 style="margin-top:0" data-i18n="vT">Visit a friend's room</h3><p data-i18n-html="vD"><code>/quest room code</code> gives a short code with only your companion, decor and keepsakes. A friend pastes it to see your room; nothing is sent anywhere.</p></div>
+          <div class="card"><h3 style="margin-top:0" data-i18n="cT">Today's card</h3><p data-i18n-html="cD"><code>/quest card</code> copies a few lines to paste into a chat: level, streak, badges and today's counts. No nickname, file or repository name.</p></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="trust">
+    <div class="wrap narrow grid">
+      <div class="item"><span class="badge" style="color:var(--green);background:rgba(111,207,151,.1);border:1px solid rgba(111,207,151,.25)">0t</span><div><h3 data-i18n="t1">No model tokens</h3><p data-i18n="t1d">Hooks only. It never touches your context window or your bill.</p></div></div>
+      <div class="item"><span class="badge" style="color:var(--terracotta);background:rgba(232,146,92,.1);border:1px solid rgba(232,146,92,.25)">0d</span><div><h3 data-i18n="t2">No dependencies</h3><p data-i18n="t2d">One hooks module and inline SVG. No build step, nothing to install.</p></div></div>
+      <div class="item"><span class="badge" style="color:var(--amber);background:rgba(245,176,65,.1);border:1px solid rgba(245,176,65,.25)">🔒</span><div><h3 data-i18n="t3">Local-first</h3><p data-i18n="t3d">Your progress lives on your machine. The leaderboard is opt-in.</p></div></div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap narrow">
+    <span><b style="color:var(--ink)">🌱 code-quest</b> · <span data-i18n="built">Built for Claude Code</span></span>
+    <div class="flinks">
+      <button onclick="copyInstall()">/plugin install code-quest</button>
+      <a href="https://github.com/harundogdu/code-quest" target="_blank" rel="noopener">GitHub ↗</a>
+    </div>
+  </div>
+</footer>
+
+<div class="toast" id="toast"></div>
+
+<script src="room.js"></script>
+<script>
+const CQ = window.CQ;
+const INSTALL = '/plugin install code-quest --marketplace harundogdu/code-quest';
+// The plugin's level titles (hooks/register.tsx), highest first.
+const TITLES = [[30, 'Legend'], [21, 'Master'], [16, 'Architect'], [12, 'Tech lead'], [8, 'Senior'], [5, 'Developer'], [3, 'Junior'], [1, 'Intern']];
+const PART_LABEL = { species: 'Avatar', wall: 'Wall', desk: 'Desk', computer: 'Computer', lamp: 'Light', mug: 'Drink', plant: 'Plant', pet: 'Pet', view: 'View' };
+const STATES = {
+  idle: { id: 'idle', label: 'Idle', color: CQ.THEME.color.muted },
+  coding: { id: 'coding', label: 'Coding', color: CQ.THEME.color.accent },
+  testing: { id: 'testing', label: 'Testing', color: CQ.THEME.color.sky },
+  done: { id: 'done', label: 'Done', color: CQ.THEME.color.success },
+};
+
+const s = { view: 'full', agent: 'idle', level: 6, open: '', decor: { ...CQ.DEFAULT_DECOR, pet: 'cat', view: 'mountains' } };
+const pick = (id, key) => document.querySelectorAll(`#${id} button`).forEach(b => b.classList.toggle('on', b.dataset.v === String(key)));
+const need = level => 100 + 50 * (level - 1);
+const into = level => Math.round(need(level) * 0.66);
+const titleOf = level => TITLES.find(([from]) => level >= from)[1];
+
+const nook = width => {
+  const now = Date.now();
+  return {
+    level: s.level, now, isWorking: s.agent === 'coding' || s.agent === 'testing', mood: s.agent === 'done' ? 'cheer' : 'idle',
+    moodAt: s.agent === 'done' ? now - 400 : 0, activeAt: now, tier: 1, agent: s.agent,
+    keepsakes: CQ.keepsakesOf(['first-step', 'green-light', 'quest-master', 'night-owl']), isChestReady: false,
+    badges: 6, quests: 1, finds: ['duck', 'egg'], helpers: s.agent === 'idle' ? 0 : 1, visitor: null, width, decor: s.decor,
+  };
+};
+
+const drawRoom = () => {
+  const img = document.getElementById('room');
+  const width = Math.max(320, Math.round(img.parentElement.clientWidth));
+  const svg = CQ.nookSvg(nook(width));
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  img.alt = `${CQ.stageNameFor(s.level, s.decor.species)} in its room, ${STATES[s.agent].label.toLowerCase()}`;
+};
+
+const drawHead = () => {
+  const st = STATES[s.agent];
+  const name = CQ.stageNameFor(s.level, s.decor.species);
+  document.getElementById('h-lv').textContent = `Lv ${s.level}`;
+  document.getElementById('h-title').textContent = `${titleOf(s.level)} · ${name}`;
+  document.getElementById('h-pace').innerHTML = '🔥 2-day streak · <span class="combo">combo 4</span>';
+  document.getElementById('h-bar').style.width = `${(into(s.level) / need(s.level)) * 100}%`;
+  document.getElementById('h-fig').textContent = `${into(s.level)}/${need(s.level)} to Lv ${s.level + 1}`;
+  document.getElementById('h-state').innerHTML = `<i style="background:${st.color}"></i>${st.label}`;
+  document.querySelectorAll('#h-switch button').forEach(b => b.classList.toggle('on', b.dataset.v === s.view));
+  document.getElementById('mini').innerHTML =
+    `<span class="pill lv">Lv ${s.level}</span><span class="bar" style="max-width:120px"><i style="width:${(into(s.level) / need(s.level)) * 100}%"></i></span>` +
+    `<span class="fig">${into(s.level)}/${need(s.level)}</span><span class="state"><i style="background:${st.color}"></i>${st.label}</span>` +
+    `<span class="pill">🔥 2d · <span class="combo">combo 4</span></span><span class="fig">Quests 1/3</span><span class="pill ctx">ctx 24%</span><span class="grow"></span>` +
+    `<span class="row" style="gap:4px"><button class="hbtn" onclick="setView('full')">Full</button><button class="hbtn" onclick="setView('room')">Room</button><button class="hbtn on">1-Line</button></span>`;
+};
+
+const drawParts = () => {
+  const el = document.getElementById('parts');
+  el.innerHTML = CQ.DECOR.map(d => `<button class="hbtn${s.open === d.slot ? ' on' : ''}" data-slot="${d.slot}">${PART_LABEL[d.slot]}</button>`).join('') +
+    '<span class="grow"></span><button class="hbtn" onclick="toast(T().codeNote)">Copy room code</button>';
+  const entry = CQ.DECOR.find(d => d.slot === s.open);
+  if (entry) {
+    el.innerHTML += '<span style="flex-basis:100%"></span>' + entry.options.map(o =>
+      `<button class="hbtn${s.decor[entry.slot] === o.id ? ' on' : ''}" data-choice="${o.id}">${s.decor[entry.slot] === o.id ? '✓ ' : ''}${o.name}${o.level > 1 ? ` · Lv ${o.level}` : ''}</button>`).join('');
+  }
+  el.innerHTML += `<span class="hint">${T().partsHint}</span>`;
+};
+
+// The terminal's Room height: the plugin's own four scene rows and its status line, as coloured text.
+const drawTerm = () => {
+  const st = STATES[s.agent];
+  const stage = CQ.stageOf(s.level).name;
+  const status = { stage, level: s.level, into: into(s.level), need: need(s.level), streak: 2, combo: 4, state: st, ctx: 24,
+    quests: { claimed: 1, total: 3, isReady: false }, isPlain: false };
+  const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+  const seg = g => `<span class="${g.isDim ? 'dim' : ''} ${g.isBold ? 'b' : ''}"${g.color ? ` style="color:${g.color}"` : ''}>${esc(g.text)}</span>`;
+  const line = l => l.map(seg).join('');
+  const rows = CQ.sceneRows({ status, pet: s.decor.pet, sky: '' });
+  const out = [
+    `<span class="dim">› Make the failing date test pass</span>`,
+    `<span style="color:${CQ.THEME.color.success}">✓</span> <span class="dim">Edited src/date.ts · 18/18 tests passing</span>`,
+    '',
+    ...rows.map(r => `${line(r.art)}  ${r.glyphColor ? `<span style="color:${r.glyphColor}">${esc(r.glyph)}</span>` : esc(r.glyph)} ${line(r.text)}`),
+    `<span class="dim">${' '.repeat(21)}${CQ.TERM.hint}</span>`,
+    '',
+    `<span class="dim">1-Line:</span> ${line(CQ.statusLine(status, 78, true))}`,
+  ];
+  document.getElementById('term').innerHTML = out.join('\n');
+};
+
+const draw = () => {
+  const isTerm = s.view === 'term';
+  document.getElementById('gui').hidden = isTerm;
+  document.getElementById('term').hidden = !isTerm;
+  document.getElementById('frame-title').textContent = isTerm ? 'zsh — ~/projects/app — claude' : 'Claude Code · ~/projects/app';
+  pick('ctl-view', s.view); pick('ctl-agent', s.agent); pick('ctl-level', s.level);
+  if (isTerm) { drawTerm(); return; }
+  document.getElementById('bhead').hidden = s.view === 'line';
+  document.getElementById('mini').hidden = s.view !== 'line';
+  document.getElementById('tabs').hidden = s.view !== 'full';
+  document.getElementById('parts').hidden = s.view !== 'full';
+  document.getElementById('room').hidden = s.view === 'line';
+  drawHead();
+  if (s.view === 'full') drawParts();
+  if (s.view !== 'line') drawRoom();
+};
+const setView = v => { s.view = v; draw(); };
+
+document.getElementById('ctl-view').onclick = e => { if (e.target.dataset.v) setView(e.target.dataset.v); };
+document.getElementById('h-switch').onclick = e => { if (e.target.dataset.v) setView(e.target.dataset.v); };
+document.getElementById('ctl-agent').onclick = e => { if (e.target.dataset.v) { s.agent = e.target.dataset.v; draw(); } };
+document.getElementById('ctl-level').onclick = e => { if (e.target.dataset.v) { s.level = Number(e.target.dataset.v); draw(); } };
+document.getElementById('parts').onclick = e => {
+  const { slot, choice } = e.target.dataset;
+  if (slot) s.open = s.open === slot ? '' : slot;
+  if (choice) s.decor = { ...s.decor, [s.open]: choice };
+  if (slot || choice) draw();
+};
+let resizeTimer;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(draw, 120); });
+setInterval(() => { if (s.view !== 'term' && s.view !== 'line') drawRoom(); }, 60000);
+
+// ---------------------------------------------------------------- language
+const TEXT = {
+  en: {
+    navDemo: 'Live demo', navFeatures: 'Features', navXp: 'How XP works', navPrivacy: 'Privacy', navInstall: 'Install',
+    eyebrow: 'Claude Code plugin · 0 model tokens · local-first',
+    heroTitle: 'Turn every Claude Code session into a cozy little RPG.',
+    heroSub: 'A small room above your prompt that reacts to the work you already do: edits, tests, commits and builds. Daily quests, a streak that survives a day off, and a leaderboard only if you want one.',
+    copy: 'Copy', copied: 'Copied', heroNote: 'Runs in the terminal, VS Code and the desktop app · free and open source', desktopHow: 'desktop app steps',
+    ctlView: 'View', ctlAgent: 'Agent', ctlLevel: 'Level', terminal: 'Terminal', zeroTok: '0 model tokens',
+    promptPh: 'Ask Claude to fix the failing test…',
+    caption: "This is the plugin's own drawing code running in your browser, at your local time. Press a part under the room to try its choices.",
+    partsHint: 'Press a part to see its choices; in the plugin a locked one opens at the level shown.',
+    codeNote: 'In the plugin this copies your room code for a friend.', installCopied: 'Install command copied',
+    featKicker: 'Built for focus', featTitle: 'Playful when you glance up. Quiet while you work.',
+    f1t: 'Reacts to real work', f1d: 'Plugin hooks watch the tool calls Claude Code already makes. The room types while Claude edits, leans in while tests run and cheers when a turn ends. It never calls the model.',
+    f2t: 'Three heights', f2d: 'Full, Room or a single line, with the switch or <code>/quest full</code>, <code>room</code>, <code>line</code>. <code>/quest ctx</code> adds how full the context window is.',
+    f3t: 'A streak that forgives', f3d: 'Claim all three daily quests to bank a rest day, up to two. Miss a day and a rest day carries your streak over it.',
+    f4t: 'Badges and keepsakes', f4d: 'Fifteen badges from your first green test to a ten-day streak, and a daily chest with ten keepsakes to collect, from a rubber duck to a dragon egg.',
+    f5t: 'A sky you share', f5d: 'The window follows your local time and the real moon. Everyone sees the same meteor showers, rare sights and visitors on the sill on the same day.',
+    f6t: 'Terminal, VS Code, desktop', f6d: 'The drawn room in VS Code and the desktop app; in the terminal, text rows that fit the height Claude Code gives them and respect NO_COLOR.',
+    xpKicker: 'How XP works', xpTitle: 'Your work carries the level, not the number of tool calls.',
+    xpSub: 'Each level takes 50 XP more than the one before: 100 from Lv 1 to 2, 150 from Lv 2 to 3, and so on, with titles from Intern to Legend at Lv 30.',
+    thWhat: 'What you do', x1: 'Finish a turn', x2: 'A tool call, the first 100 of the day: a shell command, an edit or a subagent', x3: 'Run the tests',
+    x4: 'Commit · push · build', x5: 'Open a pull request', x6: 'Earn a badge', x7: 'Claim a quest · open the daily chest',
+    c1t: 'Combo', c1d: 'From the 25th tool call in a row without an error, each call that pays XP pays 1 more. A failed call starts it again.',
+    c2t: 'Only what runs counts', c2d: 'A command earns its bonus only when it really runs and succeeds. Mentioning it, like <code>cat jest.config.js</code>, earns nothing.',
+    pvKicker: 'Privacy', pvTitle: 'Nothing leaves your machine until you ask it to.', pvSub: 'Code Quest only draws. It does not change what Claude reads, writes or runs.',
+    lbT: 'Leaderboard, if you want one', lbD: '<code>/quest join &lt;nickname&gt;</code> puts you on the weekly and all-time boards. From then on the plugin sends exactly these, and nothing about your code, prompts, files or machine:',
+    s1: 'your nickname', s2: 'your total XP', s3: 'your current streak', s4: 'how many badges you have', lbLeave: '<code>/quest leave</code> deletes your row from the server.',
+    vT: "Visit a friend's room", vD: '<code>/quest room code</code> gives a short code with only your companion, decor and keepsakes. A friend pastes it to see your room; nothing is sent anywhere.',
+    cT: "Today's card", cD: '<code>/quest card</code> copies a few lines to paste into a chat: level, streak, badges and today\'s counts. No nickname, file or repository name.',
+    t1: 'No model tokens', t1d: 'Hooks only. It never touches your context window or your bill.',
+    t2: 'No dependencies', t2d: 'One hooks module and inline SVG. No build step, nothing to install.',
+    t3: 'Local-first', t3d: 'Your progress lives on your machine. The leaderboard is opt-in.', built: 'Built for Claude Code',
+  },
+  tr: {
+    navDemo: 'Canlı demo', navFeatures: 'Özellikler', navXp: 'XP nasıl kazanılır', navPrivacy: 'Gizlilik', navInstall: 'Kur',
+    eyebrow: 'Claude Code eklentisi · 0 model token · önce yerel',
+    heroTitle: 'Her Claude Code oturumunu küçük, sıcak bir RPG’ye çevir.',
+    heroSub: 'Prompt’unun hemen üstünde, zaten yaptığın işe tepki veren küçük bir oda: edit, test, commit ve build. Günlük görevler, bir gün ara verince bozulmayan seri ve yalnızca istersen bir sıralama.',
+    copy: 'Kopyala', copied: 'Kopyalandı', heroNote: 'Terminalde, VS Code’da ve masaüstü uygulamasında çalışır · ücretsiz ve açık kaynak', desktopHow: 'masaüstü uygulamasında kurulum',
+    ctlView: 'Görünüm', ctlAgent: 'Ajan', ctlLevel: 'Seviye', terminal: 'Terminal', zeroTok: '0 model token',
+    promptPh: 'Claude’dan bozuk testi düzeltmesini iste…',
+    caption: 'Bu, eklentinin kendi çizim kodu; tarayıcında, senin yerel saatinle çalışıyor. Odanın altındaki bir parçaya basıp seçeneklerini dene.',
+    partsHint: 'Bir parçaya basınca seçenekleri açılır; eklentide kilitli olan, yanında yazan seviyede açılır.',
+    codeNote: 'Eklentide bu düğme, arkadaşına vereceğin oda kodunu kopyalar.', installCopied: 'Kurulum komutu kopyalandı',
+    featKicker: 'Odağı bozmadan', featTitle: 'Başını kaldırınca keyifli. Çalışırken sessiz.',
+    f1t: 'Gerçek işe tepki verir', f1d: 'Eklentinin hook’ları, Claude Code’un zaten yaptığı araç çağrılarını izler. Claude edit yaparken oda klavyeye uzanır, testler koşarken eğilir, tur bitince sevinir. Modeli hiç çağırmaz.',
+    f2t: 'Üç yükseklik', f2d: 'Full, Room ya da tek satır: düğmeyle veya <code>/quest full</code>, <code>room</code>, <code>line</code> ile. <code>/quest ctx</code> context penceresinin doluluğunu da gösterir.',
+    f3t: 'Affeden seri', f3d: 'Günün üç görevini de alırsan bir dinlenme günü biriktirirsin, en fazla iki. Bir gün çalışmazsan dinlenme günü serini korur.',
+    f4t: 'Rozetler ve hatıralar', f4d: 'İlk yeşil testinden on günlük seriye kadar on beş rozet. Günlük sandıkta da lastik ördekten ejderha yumurtasına on hatıra seni bekler.',
+    f5t: 'Herkesin aynı gökyüzü', f5d: 'Pencere senin yerel saatini ve gerçek ay evresini izler. Meteor yağmurlarını, nadir manzaraları ve pervazdaki misafiri aynı gün herkes görür.',
+    f6t: 'Terminal, VS Code, masaüstü', f6d: 'VS Code’da ve masaüstü uygulamasında çizilmiş oda; terminalde Claude Code’un verdiği yüksekliğe sığan metin satırları. NO_COLOR’a da uyar.',
+    xpKicker: 'XP nasıl kazanılır', xpTitle: 'Seviyeyi araç çağrısı sayısı değil, yaptığın iş taşır.',
+    xpSub: 'Her seviye bir öncekinden 50 XP fazla ister: Lv 1’den 2’ye 100, Lv 2’den 3’e 150 ve böyle devam eder. Unvanlar Intern’den Lv 30’daki Legend’a kadar gider.',
+    thWhat: 'Ne yaparsın', x1: 'Bir turu bitirmek', x2: 'Araç çağrısı, günün ilk 100’ü: shell komutu, edit ya da alt ajan', x3: 'Testleri koşmak',
+    x4: 'Commit · push · build', x5: 'Pull request açmak', x6: 'Rozet kazanmak', x7: 'Görev ödülü almak · günlük sandığı açmak',
+    c1t: 'Combo', c1d: 'Hatasız arka arkaya 25. araç çağrısından itibaren, XP veren her çağrı 1 fazla verir. Hata veren bir çağrı combo’yu sıfırlar.',
+    c2t: 'Yalnızca çalışan sayılır', c2d: 'Bir komut ödülünü ancak gerçekten çalışıp başarıyla biterse alır. <code>cat jest.config.js</code> gibi sadece adını anmak XP getirmez.',
+    pvKicker: 'Gizlilik', pvTitle: 'Sen istemedikçe bilgisayarından hiçbir şey çıkmaz.', pvSub: 'Code Quest yalnızca çizer. Claude’un okuduğuna, yazdığına ya da çalıştırdığına dokunmaz.',
+    lbT: 'İstersen sıralama', lbD: '<code>/quest join &lt;takma ad&gt;</code> seni haftalık ve tüm zamanlar sıralamasına ekler. O andan sonra eklenti yalnızca şunları gönderir; kodun, prompt’ların, dosyaların ya da bilgisayarın hakkında hiçbir şey göndermez:',
+    s1: 'takma adın', s2: 'toplam XP’n', s3: 'şu anki serin', s4: 'kaç rozetin olduğu', lbLeave: '<code>/quest leave</code> sunucudaki satırını siler.',
+    vT: 'Arkadaşının odasına git', vD: '<code>/quest room code</code> sana kısa bir kod verir; içinde yalnızca arkadaşın, dekorun ve hatıraların vardır. Arkadaşın kodu yapıştırıp odanı görür; hiçbir yere bir şey gönderilmez.',
+    cT: 'Günün kartı', cD: '<code>/quest card</code> sohbete yapıştırabileceğin birkaç satırı kopyalar: seviye, seri, rozetler ve günün sayıları. Takma ad, dosya ya da repo adı içermez.',
+    t1: 'Model token’ı yok', t1d: 'Yalnızca hook’lar. Context penceresine de faturana da dokunmaz.',
+    t2: 'Bağımlılık yok', t2d: 'Tek bir hook modülü ve satır içi SVG. Build adımı yok, kurulacak bir şey yok.',
+    t3: 'Önce yerel', t3d: 'İlerlemen kendi bilgisayarında durur. Sıralamaya katılmak senin tercihin.', built: 'Claude Code için yapıldı',
+  },
+};
+let lang = 'en';
+const T = () => TEXT[lang];
+function setLang(l) {
+  lang = l;
+  document.documentElement.lang = l;
+  document.getElementById('lang-en').classList.toggle('on', l === 'en');
+  document.getElementById('lang-tr').classList.toggle('on', l === 'tr');
+  document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = T()[el.dataset.i18n] ?? el.textContent; });
+  document.querySelectorAll('[data-i18n-html]').forEach(el => { el.innerHTML = T()[el.dataset.i18nHtml] ?? el.innerHTML; });
+  draw();
+}
+
+let toastTimer;
+function toast(text) {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+}
+function copyInstall(button) {
+  navigator.clipboard?.writeText(INSTALL).catch(() => {});
+  if (button) { const span = button.querySelector('span'); span.textContent = T().copied; setTimeout(() => { span.textContent = T().copy; }, 1600); }
+  toast(T().installCopied);
+}
+
+document.getElementById('version').textContent = `v${CQ.VERSION}`;
+draw();
+</script>
+</body>
+</html>

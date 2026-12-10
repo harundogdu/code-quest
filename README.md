@@ -8,6 +8,8 @@ there if you want to compare with friends.
 
 ![Four Code Quest rooms at different hours and levels](docs/preview.png)
 
+Try it in your browser first: [harundogdu.github.io/code-quest](https://harundogdu.github.io/code-quest/).
+
 ## Install
 
 At the prompt of a terminal session:
@@ -219,6 +221,8 @@ dependency to install.
 | `types/index.d.ts` | The values the plugin keeps in session state, and their shapes |
 | `tests/code-quest.test.tsx` | Tests that run the hooks against a mock engine |
 | `.claude-plugin/` | The manifest, the marketplace entry and the icon |
+| `docs/` | The website (`index.html`, served by GitHub Pages) and the README's pictures |
+| `site/` | `build.sh`, which bundles the room's drawing code into `docs/room.js` for the website's demo (needs bun) |
 
 The leaderboard server is not in this repository.
 
