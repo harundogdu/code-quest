@@ -1355,6 +1355,12 @@ const summaryNow = async ($: EngineInterface) => {
 
 // The tabs are a segmented control: a press selects, and pressing the open one keeps it open. Only the
 // terminal, which has no collapse buttons, lets the open tab close again.
+// Opens or closes the share panel. A note of the panel's own, such as "on the clipboard", goes with it.
+const setSharing = async ($: EngineInterface, change: (was: boolean) => boolean) => {
+  await update($, isSharing, change)
+  await update($, note, () => '')
+}
+
 const showTab = async ($: EngineInterface, next: Tab, canClose = false) => {
   // Cleared first: a tab that is already open returns below, and the share panel sits in its place.
   await update($, isSharing, () => false)
@@ -2398,7 +2404,7 @@ export const register: Register = on => {
         const wanted = verb.toLowerCase() as Tab
         // A tab shows only in the Full band: it opens for this session, and the stored height stays.
         await update($, collapse, () => 'full' as Collapse)
-        await update($, isSharing, () => false)
+        await setSharing($, () => false)
         await update($, tab, () => wanted)
         if (wanted === 'ranks' && (await read($, seat)) !== null) {
           await loadBoard($, 'week')
@@ -2943,7 +2949,7 @@ export const register: Register = on => {
         <Box flexDirection="column" rowGap="sm">
           <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
             <Button key="share-copy" variant="primary" label="Copy card text" onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />
-            <Button key="share-close" label="Close" dimColor onPress={guarded($, () => update($, isSharing, () => false))} />
+            <Button key="share-close" label="Close" dimColor onPress={guarded($, () => setSharing($, () => false))} />
             <Box flexGrow={1} />
             <Box flexShrink={1}>
               {said !== '' ? (
@@ -3010,7 +3016,7 @@ export const register: Register = on => {
           // The shorter heights have no tab to clear a note, and 1-Line must stay one row.
           await update($, note, () => '')
         }),
-      share: guarded($, () => update($, isSharing, was => !was)),
+      share: guarded($, () => setSharing($, was => !was)),
       tab: target => guarded($, () => showTab($, target, !hasArt)),
     }
     const isSky = hasArt && skyLine !== ''

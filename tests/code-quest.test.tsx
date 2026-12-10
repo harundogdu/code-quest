@@ -2054,6 +2054,10 @@ test('a waiting prompt and the agents at work above Ranks or Share take height f
   for (const view of ['full', 'room', 'line'] as const) {
     expect((await measure('calm', view, 90)).card, view).toBe(true)
   }
+  // Closing the share panel takes its "on the clipboard" with it: the note does not stay behind under the room.
+  const closed = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  expect(await closed.find({ type: 'Text', text: /on the clipboard/ })).toBeUndefined()
+  await closed.unmount()
 
   // One agent: the narrow podiums put the install row away first.
   agents = [agentAt('a1', 'running', 'One', 3)]
