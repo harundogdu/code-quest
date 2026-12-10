@@ -167,10 +167,10 @@ test('a commit, a green test and an edit level the band up on vscode', async ($,
   await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'a', new_string: 'b' })
   await $.turn.complete(answered('t1'))
 
-  // 22 + 17 for the commit and the test, 4 for the edit, 5 for the turn, 3 badges of 25: 123 XP.
+  // 16 + 16 for the commit and the test, 2 for the edit, 3 for the turn, 3 badges of 25: 112 XP.
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   expect((await band.find({ type: 'Text', text: /^\s*Lv 2\s*$/ }))?.text).toBe(' Lv 2 ')
-  expect(await band.find({ type: 'Text', text: /^23\/150 to Lv 3$/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^12\/150 to Lv 3$/ })).toBeDefined()
   expect(await roomOf(band)).toBeDefined()
   expect(await band.find({ type: 'Text', text: /🔥 1-day streak/ })).toBeDefined()
   await band.unmount()
@@ -190,8 +190,41 @@ test('a commit, a green test and an edit level the band up on vscode', async ($,
 
   const summary = await $.command.run(typed(''))
   expect(summary.text).toContain('Badges 3/15')
-  expect(summary.text).toContain('123 XP in total')
+  expect(summary.text).toContain('112 XP in total')
   expect(summary.isTextDisplayOnly).toBe(true)
+})
+
+// Reading pays nothing, and past the day's first 100 calls a call pays nothing either; a milestone still pays.
+test('tool calls pay little, and nothing past the first 100 of the day', async ($, on) => {
+  engine(on)
+  const today = { turns: 0, tools: 99, edits: 0, tests: 0, commits: 0, pushes: 0, prs: 0, builds: 0 }
+  mock.store(on, { profile: { xp: 0, day: '2026-12-08', streak: 1, bestStreak: 1, badges: ['first-step', 'first-commit'], today } })
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.tool.call({ tool: 'Read', file_path: '/a.js' })
+  await $.tool.call({ tool: 'Edit', file_path: '/a.js', old_string: 'a', new_string: 'b' })
+  await $.tool.call({ tool: 'Bash', command: 'git commit -m "fix"' })
+
+  // The Read was the 100th call and paid 0, the Edit the 101st and paid nothing; the commit paid only its 15.
+  expect((await $.command.run(typed(''))).text).toContain('15 XP in total')
+})
+
+// The combo pays a flat 1 more from the 25th call in a row, so it still counts on calls worth 1 or 2.
+test('from the 25th call in a row, each call that pays pays 1 more', async ($, on) => {
+  engine(on)
+  mock.store(on)
+  mock.clock(on, { now: NOW })
+  on('tool.call', () => ({ result: {} }))
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  for (let i = 0; i < 25; i += 1) {
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+  }
+
+  // 24 calls of 1, the 25th of 2, and the Flow state badge's 25.
+  expect((await $.command.run(typed(''))).text).toContain('51 XP in total')
 })
 
 test('an errored or denied call goes back as the engine answered it, and breaks the combo', async ($, on) => {
@@ -305,8 +338,8 @@ test('a v1 profile survives, and a fifth day in a row after midnight earns its b
   expect(summary.text).toContain('- 🏆 First step')
   expect(summary.text).toContain('- 🏆 Night owl')
   expect(summary.text).toContain('- 🏆 Five in a row')
-  // 40 kept, 5 for the turn, two badges of 25.
-  expect(summary.text).toContain('95 XP in total')
+  // 40 kept, 3 for the turn, two badges of 25.
+  expect(summary.text).toContain('93 XP in total')
   expect(summary.text).toContain('Turns 8')
 })
 
@@ -2117,19 +2150,20 @@ test('the Room tab always shows the parts, a part opens its choices and pressing
     expect(await isDim(`decor-part-${slot.slot}`), slot.slot).toBe(true)
   }
   expect(await choices()).toEqual([])
-  // The parts are one Box and the room code another, spread to the two ends of one row; the way into a friend's room is
-  // at the end of the tab row, since the parts row has no room for it.
+  // The parts and the room code are one wrapping row, the code last after a spacer that pushes it to the line's end; the
+  // way into a friend's room is at the end of the tab row, since the parts row has no room for it.
   const keysIn = (node: unknown): string[] => {
     const { props = {}, children = [] } = node as Node
     return [...(props.key === undefined ? [] : [String(props.key)]), ...children.flatMap(keysIn)]
   }
-  const spread = (function find(node: unknown): Node | undefined {
-    const { props = {}, children = [] } = node as Node
-    return props.justifyContent === 'space-between' ? (node as Node) : children.map(find).find(item => item !== undefined)
+  const parts = (function find(node: unknown): Node | undefined {
+    const { children = [] } = node as Node
+    return children.some(child => (child as Node)?.props?.key === 'copy-room') ? (node as Node) : children.map(find).find(item => item !== undefined)
   })(await band.drawn())
-  expect(keysIn(spread?.children?.[0]).filter(key => key.startsWith('decor-part-'))).toHaveLength(DECOR.length)
-  expect(keysIn(spread?.children?.[1])).toEqual(['copy-room'])
-  expect(keysIn(spread).includes('visit-open')).toBe(false)
+  expect(parts?.props?.flexWrap).toBe('wrap')
+  expect(keysIn(parts).filter(key => key.startsWith('decor-part-'))).toHaveLength(DECOR.length)
+  expect(keysIn(parts).slice(-2)).toEqual(['parts-spacer', 'copy-room'])
+  expect(keysIn(parts).includes('visit-open')).toBe(false)
   const tabs = (function find(node: unknown): Node | undefined {
     const { props = {}, children = [] } = node as Node
     return props.key === 'tabs' ? (node as Node) : children.map(find).find(item => item !== undefined)
@@ -2577,10 +2611,10 @@ test('the room in characters is four rows of sixteen cells for every stage, stat
 
 // ---------------------------------------------------------------- Phase 2b: companions and views
 
-// What 0.21.0 draws for each of the states in `golden.ts`, in UTC: the room drawn on the reference's canvas. The default
+// What 0.22.0 draws for each of the states in `golden.ts`, in UTC: the room drawn on the reference's canvas. The default
 // companion and view must give these again, so a new species or view can never alter an existing room. The podium and the
 // share card are the 0.17.0 ones, untouched.
-const DRAWN_BY_0_21: Record<string, string> = {
+const DRAWN_BY_0_22: Record<string, string> = {
   'lv1 h3': 'bb5a9cd5',
   'lv4 h3': 'a32d5884',
   'lv5 h3': 'f4da13e3',
@@ -2605,11 +2639,11 @@ const DRAWN_BY_0_21: Record<string, string> = {
   'lv12 h20': '649b7438',
   'lv21 h20': '86b25240',
   'lv30 h20': 'ec2d9b41',
-  'coding': '34d88bde',
-  'testing': '8921eec9',
+  'coding': '4aff651e',
+  'testing': 'cd14563d',
   'done': '81af941b',
   'sad': '47601bde',
-  'waiting': 'd863bbd6',
+  'waiting': '0066208e',
   'calm': '4ed968e8',
   'ring': '740b6bac',
   'wide': 'f2e4d745',
@@ -2620,10 +2654,10 @@ const DRAWN_BY_0_21: Record<string, string> = {
   'visitor snail': '091a7419',
   'visitor hedgehog': '37f5e420',
   'visitor butterfly': 'ea7baf93',
-  'dual paper cat': 'e86ec75e',
-  'crt neon fish': '0146f494',
-  'holo lava': 'f9b2e4f1',
-  'monitor candle': '81456473',
+  'dual paper cat': '4fdfdd4a',
+  'crt neon fish': '53af2e0c',
+  'holo lava': '63930fdd',
+  'monitor candle': 'db93220b',
   'podium three': 'a8d839ce',
   'podium alone': 'db54e560',
   'podium plain': 'cc6734c0',
@@ -2632,7 +2666,7 @@ const DRAWN_BY_0_21: Record<string, string> = {
   'card egg': '6de8867c',
 }
 
-test('with the classic companion and the hills, every room is what 0.21.0 draws, and the podium and the share card are what 0.17.0 drew', () => {
+test('with the classic companion and the hills, every room is what 0.22.0 draws, and the podium and the share card are what 0.17.0 drew', () => {
   const seen: Record<string, string> = {}
   for (const [name, nook, part] of GOLDEN) {
     seen[name] = hashOf(steadyOf(nookSvg({ ...nook, decor: { ...DEFAULT_DECOR, ...part } })))
@@ -2643,7 +2677,7 @@ test('with the classic companion and the hills, every room is what 0.21.0 draws,
   for (const [name, card] of CARDS) {
     seen[name] = hashOf(shareCardSvg(card))
   }
-  expect(seen).toEqual(DRAWN_BY_0_21)
+  expect(seen).toEqual(DRAWN_BY_0_22)
   // Naming the defaults is the same as leaving the new slots out.
   expect(shareCardSvg({ ...CARDS[0]![1], species: 'classic' })).toBe(shareCardSvg(CARDS[0]![1]))
 })

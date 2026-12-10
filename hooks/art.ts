@@ -55,7 +55,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.21.0'
+export const VERSION = '0.22.0'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -670,10 +670,12 @@ const LAMP_LIGHT: Record<string, string> = { lava: '#FF7A59', neon: '#FF5FA2' }
 const CX = 124
 const BASE = 71
 // The spot on its stand where the reference's companion stands. Its body is 38 units wide where the reference's is
-// about 44, hence the zoom. The paws tap beside it and on the computer's near end.
+// about 44, hence the zoom. While it types, two arms reach from its side onto the keys at the computer's near end.
 const COMPANION_AT = [248, 135] as const
 const COMPANION_ZOOM = 1.15
-const PAWS = [275, 285] as const
+const PAWS = [289, 299] as const
+const PAW_Y = 138.6
+const ARM_FROM = [262, 124] as const
 
 // The string of lights: one bulb for each badge, spread over the string so that the first few are not bunched at one
 // end. The bulbs hang at these places (ten on the left of the window, five on its right), and light in this order.
@@ -1683,10 +1685,21 @@ export const nookSvg = (n: Nook) => {
           ? snippets('ok 12/14', '✓ ✓ …', '#7DE0A0', '#F5B041')
           : snippets('fn() =>', '{ }', '#7FD6E0', '#F5B041'))
     : ''
-  // The paws tap beside the companion, on the computer's near end.
+  // The arms go under the body and the keyboard, so only their reach shows; the paws tap on the keys at its near end.
+  const arms = isTyping
+    ? PAWS.map((x, i) => {
+        const d = `M${ARM_FROM[0]} ${ARM_FROM[1] + i * 4}Q${x - 6} ${ARM_FROM[1] + 2 + i * 4} ${x} ${PAW_Y}`
+
+        return `<path d="${d}" fill="none" stroke="${stage.line}" stroke-width="4.4" stroke-linecap="round"/><path d="${d}" fill="none" stroke="${stage.body}" stroke-width="2.8" stroke-linecap="round"/>`
+      }).join('')
+    : ''
+  // A computer without a laptop's deck has a keyboard of its own in front of it, typed on or not, kept clear of its foot.
+  const keyboard = COMPUTER_FIT[n.decor.computer] !== undefined
+    ? '<rect x="278" y="138" width="28" height="4" rx="1.2" fill="#52525B" stroke="#3F3F46" stroke-width=".6"/>'
+    : ''
   const paws = isTyping
-    ? `<g class="tap"><ellipse cx="${PAWS[0]}" cy="139" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
-      `<g class="tap tap2"><ellipse cx="${PAWS[1]}" cy="139" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>`
+    ? `<g class="tap"><ellipse cx="${PAWS[0]}" cy="${PAW_Y}" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>` +
+      `<g class="tap tap2"><ellipse cx="${PAWS[1]}" cy="${PAW_Y}" rx="3.4" ry="2.4" fill="${stage.body}" stroke="${stage.line}" stroke-width=".8"/></g>`
     : ''
   // The burst lands once and rests where it fell, so the picture is whole with no animation running.
   const confetti =
@@ -1739,8 +1752,10 @@ export const nookSvg = (n: Nook) => {
     placed(clockArt(), [CLOCK_X, CLOCK_Y], [625, 54], 1.4) +
     chest +
     stand +
+    arms +
     companion +
     computerArt(n.decor.computer, isTyping, agent) +
+    keyboard +
     paws +
     placed(helpersArt(n.helpers, lock), [238, 81], [360, 141.5], 1.3) +
     placed(mugArt(n.decor.mug, n.tier), [70, 76], [574, 138], 1.5) +

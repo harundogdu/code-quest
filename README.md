@@ -150,19 +150,21 @@ what the new one saved.
 
 | What you do | XP |
 | --- | --- |
-| Finish a turn | 5 |
-| Make a tool call | 1, or 2 for a shell command, 4 for an edit, 5 for a subagent |
+| Finish a turn | 3 |
+| Make a tool call (the first 100 of the day) | 1 for a shell command, 2 for an edit or a subagent; reading and searching earn nothing |
 | Run the tests (`yarn test`, `npx vitest`, `pytest`, `dotnet test` and the like) | +15 |
-| Commit | +20 |
+| Commit | +15 |
 | Push | +10 |
 | Build (`yarn build`, `dotnet build`, `tsc -p`) | +10 |
-| Open a pull request (`gh pr create`, `az repos pr create`) | +40 |
+| Open a pull request (`gh pr create`, `az repos pr create`) | +25 |
 | Earn a badge | +25 |
 | Claim a quest | 25 to 60 |
 | Open the daily chest | 10 to 50 |
 
-- **Combo.** Every ten tool calls in a row without an error add 10% to their XP, up to double. A failed call earns
-  nothing and starts the combo again.
+- **Combo.** From the 25th tool call in a row without an error, each call that pays XP pays 1 more. A failed call
+  earns nothing and starts the combo again.
+- **A day's calls.** Only the first 100 tool calls of a day pay XP. After that, turns, milestones, quests, badges and
+  the chest still do, so a long day climbs a level, not five.
 - **Only what runs counts.** A command earns its bonus only when it really runs and succeeds. Mentioning it
   (`cat jest.config.js`, `echo "git commit"`) or asking for `--help` earns nothing. A failing test earns nothing
   either, but making it pass in the same session earns the Red to green badge.

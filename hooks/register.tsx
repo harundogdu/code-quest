@@ -46,7 +46,10 @@ import type { AgentWork, BadgeFilter, Board, BoardRow, Collapse, Counts, Crew, D
 
 const COUNT_KEYS = ['turns', 'tools', 'edits', 'tests', 'commits', 'pushes', 'prs', 'builds'] as const
 
-const TURN_XP = 5
+const TURN_XP = 3
+// Tool calls are Claude's work more than yours: they pay a little, and only for the first ones of the day. Turns,
+// milestones, quests, badges and the chest are what carry the level.
+const TOOL_XP_CALLS_A_DAY = 100
 const BADGE_XP = 25
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit'])
 const AGENT_TOOLS = new Set(['Agent', 'Task'])
@@ -113,8 +116,8 @@ const startsWith = (body: string) => new RegExp(`${AT}(?:${body})${NOT_A_LOOK}`)
 const unquoted = (command: string) => command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "''")
 
 const MILESTONES: readonly Milestone[] = [
-  { kind: 'prs', xp: 40, pattern: startsWith(String.raw`(?:az\s+repos|gh)\s+pr\s+create\b`) },
-  { kind: 'commits', xp: 20, pattern: startsWith(String.raw`${GIT}commit\b`) },
+  { kind: 'prs', xp: 25, pattern: startsWith(String.raw`(?:az\s+repos|gh)\s+pr\s+create\b`) },
+  { kind: 'commits', xp: 15, pattern: startsWith(String.raw`${GIT}commit\b`) },
   { kind: 'pushes', xp: 10, pattern: startsWith(String.raw`${GIT}push\b`) },
   {
     kind: 'tests',
@@ -467,9 +470,12 @@ const award = (g: Game, a: Award): Settled => {
 
 type Outcome = { tool: string; isOk: boolean; milestone: Milestone | undefined; now: number }
 
-// Every ten calls in a row without an error add 10%, up to double.
-const comboBoost = (combo: number) => 1 + Math.min(10, Math.floor(combo / 10)) / 10
-const toolXp = (tool: string) => (EDIT_TOOLS.has(tool) ? 4 : AGENT_TOOLS.has(tool) ? 5 : tool === 'Bash' ? 2 : 1)
+// From the 25th call in a row without an error, each call that pays pays 1 more: on calls worth 1 or 2 a percentage
+// would round away.
+const COMBO_FROM = 25
+const comboBonus = (base: number, combo: number) => (base > 0 && combo >= COMBO_FROM ? 1 : 0)
+// Reading and searching earn nothing; a shell command 1, an edit or a subagent 2.
+const toolXp = (tool: string) => (EDIT_TOOLS.has(tool) || AGENT_TOOLS.has(tool) ? 2 : tool === 'Bash' ? 1 : 0)
 
 const withMood = (s: Settled, mood: Mood, now: number): Settled => ({
   ...s,
@@ -494,10 +500,11 @@ const settleTool = (g: Game, o: Outcome): Settled => {
     counts[kind] = 1
   }
   const live: Live = { ...g.live, combo, hadRedTest: isGreen ? false : g.live.hadRedTest }
+  const callsToday = rollDay(g.profile, o.now).today.tools + (g.live.pending.counts.tools ?? 0)
   const settled = award(
     { ...g, live },
     {
-      xp: Math.round(toolXp(o.tool) * comboBoost(combo)) + (o.milestone?.xp ?? 0),
+      xp: (callsToday < TOOL_XP_CALLS_A_DAY ? toolXp(o.tool) + comboBonus(toolXp(o.tool), combo) : 0) + (o.milestone?.xp ?? 0),
       counts,
       combo,
       edits: isEdit ? 1 : 0,
@@ -2774,18 +2781,18 @@ export const register: Register = on => {
       )
       panel = !hasArt && !isCustomOpen ? null : (
         <Box flexDirection="column" rowGap="sm">
-          {/* The parts at the start of the row and the room code at its end; narrower than both, the row wraps. */}
-          <Box flexDirection="row" alignItems="center" justifyContent="space-between" gap={1} flexWrap="wrap" rowGap="sm">
-            <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm" flexShrink={1}>
-              {DECOR.map(item => (
-                <Button
-                  key={`decor-part-${item.slot}`}
-                  label={hasArt ? (PART_LABEL[item.slot] ?? item.label) : isPlain ? item.label : `${THEME.part[item.slot]} ${item.label}`}
-                  dimColor={item.slot !== entry?.slot}
-                  onPress={guarded($, () => update($, decorSlot, was => (hasArt && was === item.slot ? '' : item.slot)))}
-                />
-              ))}
-            </Box>
+          {/* One wrapping row: the parts, then the room code pushed to the end of whichever line it lands on, so a narrow
+              slot gives it the free end of the parts' last line, as the reference does, not a line of its own. */}
+          <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
+            {DECOR.map(item => (
+              <Button
+                key={`decor-part-${item.slot}`}
+                label={hasArt ? (PART_LABEL[item.slot] ?? item.label) : isPlain ? item.label : `${THEME.part[item.slot]} ${item.label}`}
+                dimColor={item.slot !== entry?.slot}
+                onPress={guarded($, () => update($, decorSlot, was => (hasArt && was === item.slot ? '' : item.slot)))}
+              />
+            ))}
+            {hasArt && <Box key="parts-spacer" flexGrow={1} />}
             {hasArt && copyRoom}
           </Box>
           {isAsking ? (
