@@ -814,6 +814,19 @@ const drawnHeight = (node: unknown): number => {
   return inner + (props.borderStyle === undefined ? 0 : THEME.band.row)
 }
 
+// A sentence in lines of at most `cells`, broken at spaces: the host would wrap it as well, but a row it wraps onto is
+// one the band cannot count, so it is laid out in rows the band draws and measures itself.
+const wordLines = (text: string, cells: number): string[] =>
+  text.split(' ').reduce<string[]>((lines, word) => {
+    const last = lines[lines.length - 1]
+    if (last !== undefined && cellsOf(last) + 1 + cellsOf(word) <= cells) {
+      return [...lines.slice(0, -1), `${last} ${word}`]
+    }
+
+    return [...lines, word]
+  }, [])
+const JOIN_LINE = 'Join the global leaderboard. Only your nickname, level, XP, streak and badge count are shared.'
+
 type WallPlan = { columns: number; shown: WallItem[]; hidden: number; hasBook: boolean; hasRelics: boolean }
 
 // Fits the wall under `panelPx`, the height the tab body may take: every medal when they fit, otherwise the closest rows and a "more"
@@ -2899,8 +2912,6 @@ export const register: Register = on => {
         const everyItem = wallItemsOf(v)
         const filtered = filterWall(everyItem, filter)
         const slotPx = e.props.bodyColumns * THEME.px.cell
-        const plan = planWall(slotPx, filtered, filter, panelPx)
-        const wall = badgeWallSvg(plan.shown, slotPx, plan.columns, plan.hidden)
         const counts: Record<BadgeFilter, string> = {
           all: String(BADGES.length),
           unlocked: String(owned),
@@ -2908,6 +2919,19 @@ export const register: Register = on => {
           relics: `${foundNow.length}/${FINDS.length}`,
         }
         const hasCounts = e.props.bodyColumns >= FILTER_COUNTS_COLUMNS
+        const hasNext = hasArt && e.props.bodyColumns >= WIDE_COLUMNS
+        // Where the slot is narrow the filters take two rows; they are laid out in rows here, so the wall is planned for them.
+        const filterUnits: Unit[] = BADGE_FILTERS.map(([id, text]) => {
+          const label = hasCounts ? `${text} ${counts[id]}` : text
+
+          return {
+            cells: buttonCells(label),
+            el: <Button key={`filter-${id}`} label={label} dimColor={filter !== id} onPress={guarded($, () => update($, badgeFilter, () => id))} />,
+          }
+        })
+        const filters = hasArt && !hasNext ? wrapRows(ui, 'filters', filterUnits, filterUnits.length, e.props.bodyColumns - EDGE_CELLS) : null
+        const plan = planWall(slotPx, filtered, filter, panelPx - ((filters?.rows ?? 1) - 1) * THEME.band.row)
+        const wall = badgeWallSvg(plan.shown, slotPx, plan.columns, plan.hidden)
         const empty =
           filter === 'unlocked'
             ? 'No badge earned yet: finish a turn to get the first.'
@@ -2915,24 +2939,21 @@ export const register: Register = on => {
         const sky = bookLineOf(toSightings(await read($, sightings)), now)
         panel = (
           <Box flexDirection="column" rowGap="sm">
-            <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
-              {BADGE_FILTERS.map(([id, text]) => (
-                <Button
-                  key={`filter-${id}`}
-                  label={hasCounts ? `${text} ${counts[id]}` : text}
-                  dimColor={filter !== id}
-                  onPress={guarded($, () => update($, badgeFilter, () => id))}
-                />
-              ))}
-              <Box flexGrow={1} />
-              {hasArt && e.props.bodyColumns >= WIDE_COLUMNS && (
-                <Box flexShrink={1}>
-                  <Text dimColor wrap="truncate-end">
-                    {nextLineOf(v)}
-                  </Text>
-                </Box>
-              )}
-            </Box>
+            {filters !== null ? (
+              filters.el
+            ) : (
+              <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
+                {filterUnits.map(unit => unit.el)}
+                <Box flexGrow={1} />
+                {hasNext && (
+                  <Box flexShrink={1}>
+                    <Text dimColor wrap="truncate-end">
+                      {nextLineOf(v)}
+                    </Text>
+                  </Box>
+                )}
+              </Box>
+            )}
             {hasArt && filter !== 'relics' && (filtered.length === 0 ? <Text dimColor>{empty}</Text> : art(wall.source, `${owned} of ${BADGES.length} badges earned`, wall.width, wall.height))}
             {hasArt && filter === 'relics' && art(relicsSvg(foundNow, slotPx, true).source, `${foundNow.length} of ${FINDS.length} keepsakes found`, slotPx, relicsSvg(foundNow, slotPx, true).height)}
             {hasArt && plan.hasRelics && art(relicsSvg(foundNow, slotPx).source, `${foundNow.length} of ${FINDS.length} keepsakes found`, slotPx, relicsSvg(foundNow, slotPx).height)}
@@ -3078,7 +3099,9 @@ export const register: Register = on => {
         panel =
           joined === null ? (
             <Box flexDirection="column" rowGap="sm">
-              <Text>Join the global leaderboard. Only your nickname, level, XP, streak and badge count are shared.</Text>
+              {wordLines(JOIN_LINE, e.props.bodyColumns - EDGE_CELLS).map((text, i) => (
+                <Text key={`join-${i}`}>{text}</Text>
+              ))}
               <Input
                 key="nickname"
                 placeholder="Nickname, then Enter (or /quest join <name>)"
@@ -3267,7 +3290,7 @@ export const register: Register = on => {
             <Box flexDirection="column" rowGap="sm">
               <Text bold color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
               {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`and a ${findLine(found)}. It is on your shelf now.`}</Text>}
-              {panelPx >= CHEST_FRESH_ROWS * THEME.band.row && <Text dimColor>A new chest waits on the sill tomorrow.</Text>}
+              {(!hasArt || panelPx >= CHEST_FRESH_ROWS * THEME.band.row) && <Text dimColor>A new chest waits on the sill tomorrow.</Text>}
             </Box>
           </Box>
         )
@@ -3489,16 +3512,25 @@ export const register: Register = on => {
 
     // In the last step of fitting, an open tab says what it holds in one row, with the button it cannot do without.
     const summaryOf = (): RenderElement | null => {
-      const line = (text: string, button: RenderElement | null = null) => (
+      const line = (text: string, buttons: RenderElement | readonly RenderElement[] | null = null) => (
         <Box key="summary" flexDirection="row" alignItems="center" gap={1}>
           <Box flexGrow={1} flexShrink={1}>
             <Text dimColor wrap="truncate-end">
               {text}
             </Text>
           </Box>
-          {button}
+          {buttons}
         </Box>
       )
+      if (isShareOpen) {
+        return line('Your card, as text to paste', [
+          <Button key="share-copy" variant="primary" label="Copy card text" onPress={press => guarded($, () => pressCopyCard($, press.surface))()} />,
+          <Button key="share-close" label="Close" dimColor onPress={guarded($, () => setSharing($, () => false))} />,
+        ])
+      }
+      if (open === 'chest') {
+        return line('Daily chest opened. A new chest waits on the sill tomorrow.')
+      }
       if (open === 'quests') {
         return line(
           `Quests ${doneCount}/${QUESTS_A_DAY} · ${restLineOf(v)}`,
@@ -3532,8 +3564,10 @@ export const register: Register = on => {
     // given up.
     const noteRows = said === '' || isNoteInPanel ? 0 : 1
     const waitRows = waitedOn === '' ? 0 : 1
-    const isSummarized = (step: number) => step >= SUMMARY_STEP && guest === null && !isShareOpen && open !== 'chest'
-    const bandAt = async (step: number) => {
+    const isSummarized = (step: number) => step >= SUMMARY_STEP && guest === null
+    // The room's picture is made only for the step that is shown: made at every step it would miss its cache each time,
+    // and the host would start the room's animations again on every draw. A stand-in of the same height is measured.
+    const bandAt = async (step: number, isShown: boolean) => {
       const isCrewRow = step >= 1
       const isHeaderFolded = step >= 2 && mode !== 'line'
       const headerCount = mode === 'line' || isHeaderFolded ? 1 : headerRowCount
@@ -3550,14 +3584,18 @@ export const register: Register = on => {
           {mode === 'full' && tabsRow(ui, band)}
           {hasScene &&
             art(
-              sceneAt(roomCap),
+              isShown ? sceneAt(roomCap) : '',
               guest !== null ? `A friend's room: ${roomWords(guest)}` : `The Lantern Nook: your ${named} companion's room`,
               undefined,
               roomSizeOf(roomPx, roomCap).height,
             )}
           {isSummarized(step) ? built.panel : frame(built.panel)}
           {isCrewRow ? crewRow : crewStrip}
-          {said !== '' && !isNoteInPanel && <Text color={THEME.color.amber}>{said}</Text>}
+          {said !== '' && !isNoteInPanel && (
+            <Text color={THEME.color.amber} wrap="truncate-end">
+              {said}
+            </Text>
+          )}
         </Box>
       )
     }
@@ -3566,13 +3604,12 @@ export const register: Register = on => {
       if (step === TIGHT_ROOM_STEP && !showsScene) {
         continue
       }
-      const drawn = await bandAt(step)
-      if (drawnHeight(drawn) <= THEME.band.window) {
-        return drawn
+      if (drawnHeight(await bandAt(step, false)) <= THEME.band.window) {
+        return bandAt(step, true)
       }
     }
 
-    return bandAt(SUMMARY_STEP)
+    return bandAt(SUMMARY_STEP, true)
   })
 
   // On the desktop the word is the step's real text (`Creating notes.md`), so it stays.

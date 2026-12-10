@@ -3893,3 +3893,78 @@ test('the terminal keeps its classic ASCII companion whatever species is chosen,
   expect(rows.join('\n')).toContain('Lv 6')
   await band.unmount()
 })
+
+// ---------------------------------------------------------------- held to the window: what the review found
+
+test('a folded band draws its room once, so the room does not start over on every draw', async ($, on) => {
+  const agents = [agentAt('a1', 'running', 'Reading the router', 3), agentAt('a2', 'running', 'Checking the tests', 2)]
+  engine(on, [], [], [], () => agents)
+  mock.store(on, SPROUT)
+  const clock = mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  const sources: string[] = []
+  for (let i = 0; i < 3; i += 1) {
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 90 } })
+    // The agents share one row here: the band was built more than once before this one was shown.
+    expect(await band.find({ key: 'crew-row' })).toBeDefined()
+    sources.push(String((await roomOf(band))?.props.source))
+    await band.unmount()
+    await clock.set(NOW + (i + 1) * 1700)
+  }
+  expect(new Set(sources).size).toBe(1)
+})
+
+test('a fresh chest with agents at work still fits the window, at the last step as one row', async ($, on) => {
+  let agents: AgentInfo[] = []
+  engine(on, [], [], [], () => agents)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 2, bestStreak: 2 } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('chest'))
+  agents = [agentAt('a1', 'running', 'One', 3)]
+  // An agent's turn keeps the chest as it was opened, picture and all.
+  await $.turn.start({ text: '', turnId: 't1', agentId: 'a1' })
+  for (const columns of [40, 48, 64, 90]) {
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+    expect(heightOf(await band.drawn()), `${columns} columns`).toBeLessThanOrEqual(THEME.band.window)
+    await band.unmount()
+  }
+})
+
+test('the filters and the sentence to join are laid out in the rows they take, so a narrow band counts them', async ($, on) => {
+  engine(on)
+  mock.store(on, SPROUT)
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('badges'))
+  const narrow = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 40 } })
+  // All, Unlocked, In progress and Relics need 47 cells: at 40 columns they are two rows the band can see.
+  expect(await narrow.find({ key: 'filters-1' })).toBeDefined()
+  expect(heightOf(await narrow.drawn())).toBeLessThanOrEqual(THEME.band.window)
+  await narrow.unmount()
+
+  await $.command.run(typed('ranks'))
+  const join = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 48 } })
+  const lines = (await textsOf(join)).filter(text => /leaderboard|nickname|shared/.test(text) && !text.includes('Nickname'))
+  expect(lines.length).toBeGreaterThan(1)
+  expect(lines.every(text => text.length <= 48)).toBe(true)
+  expect(heightOf(await join.drawn())).toBeLessThanOrEqual(THEME.band.window)
+  await join.unmount()
+})
+
+test('the terminal keeps the fresh chest’s last line whatever the agents take', async ($, on) => {
+  let agents: AgentInfo[] = []
+  engine(on, [], [], [], () => agents)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-08', streak: 2, bestStreak: 2 } })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  await $.command.run(typed('full'))
+  await $.command.run(typed('chest'))
+  agents = Array.from({ length: 5 }, (_, i) => agentAt(`a${i}`, 'running', `Agent ${i}`, 3))
+  // An agent's turn, not a prompt of yours: the chest stays as it was opened.
+  await $.turn.start({ text: '', turnId: 't1', agentId: 'a0' })
+  const band = await $.ui.mount({ ...BAND, surface: 'terminal', props: { ...BAND.props, maxRows: 40, bodyColumns: 100 } })
+  expect(await band.find({ type: 'Text', text: /new chest waits/ })).toBeDefined()
+  await band.unmount()
+})
