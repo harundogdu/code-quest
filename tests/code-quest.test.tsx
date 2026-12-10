@@ -348,6 +348,11 @@ test('the other toolchains’ test and build commands count, and their mentions 
     await $.tool.call({ tool: 'Bash', command })
   }
   expect((await $.command.run(typed(''))).text).toContain(`Tests ${tests.length} · Commits 0 · Pushes 0 · PRs 0 · Builds ${builds.length}`)
+  // GitLab's merge request and hub's pull request are pull requests too.
+  await $.tool.call({ tool: 'Bash', command: 'glab mr create --fill' })
+  await $.tool.call({ tool: 'Bash', command: 'hub pull-request -m x' })
+  await $.tool.call({ tool: 'Bash', command: 'glab mr list' })
+  expect((await $.command.run(typed(''))).text).toContain(`PRs 2 · Builds ${builds.length}`)
 })
 
 test('a v1 profile survives, and a fifth day in a row after midnight earns its badges', async ($, on) => {

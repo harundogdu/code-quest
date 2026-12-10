@@ -165,7 +165,7 @@ what the new one saved.
 | Commit | +15 |
 | Push | +10 |
 | Build (`yarn build`, `dotnet build`, `tsc -p`, `go build`, `cargo build`, `gradle build` and the like) | +10 |
-| Open a pull request (`gh pr create`, `az repos pr create`) | +25 |
+| Open a pull request (`gh pr create`, `glab mr create`, `az repos pr create`) | +25 |
 | Earn a badge | +25 |
 | Claim a quest | 25 to 60 |
 | Open the daily chest | 10 to 50 |

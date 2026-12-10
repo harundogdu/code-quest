@@ -121,7 +121,7 @@ const unquoted = (command: string) =>
     .replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, "''")
 
 const MILESTONES: readonly Milestone[] = [
-  { kind: 'prs', xp: 25, pattern: startsWith(String.raw`(?:az\s+repos|gh)\s+pr\s+create\b`) },
+  { kind: 'prs', xp: 25, pattern: startsWith(String.raw`(?:az\s+repos|gh)\s+pr\s+create\b|glab\s+mr\s+create\b|hub\s+pull-request\b`) },
   { kind: 'commits', xp: 15, pattern: startsWith(String.raw`${GIT}commit\b`) },
   { kind: 'pushes', xp: 10, pattern: startsWith(String.raw`${GIT}push\b`) },
   {
