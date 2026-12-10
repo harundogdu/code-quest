@@ -782,8 +782,8 @@ const nextLineOf = (v: View) => {
   return progress[2] === 'calls' ? `Next: ${badge.name}, best run ${progress[0]} of ${progress[1]} calls` : `Next: ${badge.name}, ${left} more ${progress[2]}`
 }
 
-// The header's first row, the tabs and the filter row come before the wall, each one text row. The header's other
-// rows (it takes more of them where the slot is narrow) come on top of the band's budget, not out of the panel's.
+// The header's first row, the tabs and the filter row come before the wall, each one text row. The header's second row
+// is on top of the budget, which was set with it there; the rows it wraps onto where the slot is narrow come out of it.
 const WALL_FIXED_ROWS = 3
 // The Relics filter's counts and the Next line need cells the filter row only has on a roomy band.
 const FILTER_COUNTS_COLUMNS = 72
@@ -793,9 +793,9 @@ type WallPlan = { columns: number; shown: WallItem[]; hidden: number; hasBook: b
 // Fits the wall under the band's height, host chrome included: every medal when they fit, otherwise the closest rows and a "more" chip. What is
 // left over takes the sky book line, then the keepsake strip, which is the first thing to fold behind the Relics filter.
 // `strayRows` are the text rows the band stacks around the tab (a waiting prompt, the agents at work, a note): the wall gives way to them.
-const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilter, strayRows: number): WallPlan => {
+const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilter, strayRows: number, budget: number): WallPlan => {
   const columns = wallColumns(slotPx)
-  const { budget, chrome, row: textRow } = THEME.band
+  const { chrome, row: textRow } = THEME.band
   const room = budget - 1 - chrome - (WALL_FIXED_ROWS + strayRows) * textRow
   // One row stays whatever the strays take: a wall of none would slice the list from the end.
   const rows = Math.min(Math.ceil(items.length / columns), Math.max(1, Math.floor(room / THEME.badgeWall.row)))
@@ -816,15 +816,18 @@ const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilte
 
 // Over Ranks, the band's header, the tabs and the period row are text rows the panel always has.
 const RANKS_FIXED_ROWS = 3
+// The header's rows on a slot wide enough for the level, the title and the pills to share one.
+const HEADER_WIDE_ROWS = 2
 // The install row sits in a round frame: its line and the frame's two edges.
 const INSTALL_ROWS = 2
 
-type RanksPlan = { isPicture: boolean; hasInstall: boolean }
+type RanksPlan = { isPicture: boolean; hasInstall: boolean; listRows: number }
 
 // Fits the ranks under the band's height as planWall fits the wall: the podium and the install row as they are where
-// they fit, then the podium without the install row, then the places as a text list. `strayRows` as in planWall.
-const planRanks = (slotPx: number, strayRows: number): RanksPlan => {
-  const { budget, chrome, row: textRow } = THEME.band
+// they fit, then the podium without the install row, then the places as a text list, as many of them as the height
+// holds with a row kept for where you stand. `strayRows` as in planWall.
+const planRanks = (slotPx: number, strayRows: number, budget: number): RanksPlan => {
+  const { chrome, row: textRow } = THEME.band
   const room = budget - 1 - chrome - (RANKS_FIXED_ROWS + strayRows) * textRow
   const isZoomed = slotPx >= PODIUM_ZOOM_PX
   const hasRight = isZoomed && slotPx >= PODIUM_SIDE_PX
@@ -833,21 +836,23 @@ const planRanks = (slotPx: number, strayRows: number): RanksPlan => {
   const picture = Math.round(THEME.podium.height * (isZoomed ? THEME.podium.zoom : 1)) + below * textRow
   const install = INSTALL_ROWS * textRow
   if (picture + install <= room) {
-    return { isPicture: true, hasInstall: true }
+    return { isPicture: true, hasInstall: true, listRows: RANK_ROWS }
   }
   if (picture <= room) {
-    return { isPicture: true, hasInstall: false }
+    return { isPicture: true, hasInstall: false, listRows: RANK_ROWS }
   }
+  // One place stays whatever the strays take, as one row of the wall does.
+  const listRows = Math.min(RANK_ROWS, Math.max(1, Math.floor(room / textRow) - 1))
 
-  return { isPicture: false, hasInstall: (RANK_ROWS + 1) * textRow + install <= room }
+  return { isPicture: false, hasInstall: (listRows + 1) * textRow + install <= room, listRows }
 }
 
 // Over the share panel, the band's header and the panel's own row of buttons, and the tabs where Full has them.
 const SHARE_FIXED_ROWS = 2
 
 // Whether the share card's picture fits under the band's height; where it does not, the card's text lines stand for it.
-const shareFits = (cardHeight: number, hasTabs: boolean, strayRows: number): boolean => {
-  const { budget, chrome, row: textRow } = THEME.band
+const shareFits = (cardHeight: number, hasTabs: boolean, strayRows: number, budget: number): boolean => {
+  const { chrome, row: textRow } = THEME.band
 
   return cardHeight <= budget - 1 - chrome - (SHARE_FIXED_ROWS + (hasTabs ? 1 : 0) + strayRows) * textRow
 }
@@ -2603,6 +2608,69 @@ export const register: Register = on => {
       />
     )
 
+    // The header, the tabs and the action slot are built from what the band knows, so each is tested alone.
+    const ui = $.ui.resolve(e)
+    const acts: Acts = {
+      chest: guarded($, async () => {
+        const won = await doChest($)
+        // Only the Full band has a tab to show the prize in; the others say it in the line beneath.
+        if (won !== null && mode !== 'full') {
+          await update($, note, () => `Daily chest: +${won.chest} XP`)
+        }
+      }),
+      claim: guarded($, () => doClaim($)),
+      collapse: height =>
+        guarded($, async () => {
+          await setCollapse($, height)
+          // The shorter heights have no tab to clear a note, and 1-Line must stay one row.
+          await update($, note, () => '')
+        }),
+      share: guarded($, () => setSharing($, was => !was)),
+      tab: target => guarded($, () => showTab($, target, !hasArt)),
+    }
+    const isSky = hasArt && skyLine !== ''
+    const ctxReading = (await read($, isCtxShown)) ? await ctxPercent($) : null
+    const band: BandInput = {
+      acts,
+      bar: width => art(xpBarSvg(v.into, v.need, Math.round(width), BAR_HEIGHT), `${v.into} of ${v.need} XP to Lv ${v.level + 1}`, Math.round(width), BAR_HEIGHT),
+      columns: e.props.bodyColumns,
+      ctx: ctxReading?.percent ?? null,
+      ctxTokens: ctxReading?.tokens ?? null,
+      hasArt,
+      isSky,
+      isSharing: isShareOpen,
+      label: isSky ? skyLine : sentenceOf(state, named, `${v.title} · ${named}`),
+      mode,
+      open,
+      owned,
+      ready,
+      slot: actionSlot(ui, { acts, mode, open, ready, v }, guest !== null),
+      stage,
+      stageGlyph: stageGlyphOf(stage.name, room.species),
+      state,
+      tabEnd:
+        !hasArt && mode === 'full' && open === 'room' && guest === null ? (
+          <Button
+            key="customize"
+            label={isCustomOpen ? 'Done' : 'Customize'}
+            dimColor={!isCustomOpen}
+            onPress={guarded($, () => update($, isCustomizing, was => !was))}
+          />
+        ) : null,
+      v,
+      visit:
+        hasArt && mode === 'full' && open === 'room' && guest === null
+          ? { isAsking, onPress: guarded($, () => update($, isVisitOpen, was => !was)) }
+          : null,
+    }
+
+    // The header wraps onto more rows where the slot is narrow, and they share the band's height with the rest: a
+    // panel that fits a picture counts them with the rows stacked around it. Its two rows on a wide slot are the budget's.
+    const headerWraps = hasArt && mode !== 'line' ? Math.max(0, headerRows(ui, band).length - HEADER_WIDE_ROWS) : 0
+    const aroundRows = strayRows + headerWraps
+    // The height every picture panel is planned in, kept in one place for when the host's numbers decide it.
+    const budget = THEME.band.budget
+
     let panel: RenderElement | null = null
     if (open === 'quests') {
       panel = (
@@ -2666,7 +2734,7 @@ export const register: Register = on => {
       const everyItem = wallItemsOf(v)
       const filtered = filterWall(everyItem, filter)
       const slotPx = e.props.bodyColumns * THEME.px.cell
-      const plan = planWall(slotPx, filtered, filter, strayRows)
+      const plan = planWall(slotPx, filtered, filter, aroundRows, budget)
       const wall = badgeWallSvg(plan.shown, slotPx, plan.columns, plan.hidden)
       const counts: Record<BadgeFilter, string> = {
         all: String(BADGES.length),
@@ -2728,7 +2796,7 @@ export const register: Register = on => {
       const slotPx = e.props.bodyColumns * THEME.px.cell
       const isZoomed = slotPx >= PODIUM_ZOOM_PX
       // The terminal's band is cut to its rows elsewhere; the others give the podium up before they grow past their height.
-      const fit = hasArt ? planRanks(slotPx, strayRows) : { isPicture: false, hasInstall: true }
+      const fit = hasArt ? planRanks(slotPx, aroundRows, budget) : { isPicture: false, hasInstall: true, listRows: RANK_ROWS }
       const isPictured = hasArt && fit.isPicture
       const hasLeft = isPictured && slotPx >= PODIUM_SIDES_PX
       const hasRight = isPictured && isZoomed && slotPx >= PODIUM_SIDE_PX
@@ -2754,7 +2822,7 @@ export const register: Register = on => {
       // Rows the panel lists as text: beside the podium, under it when there is no room beside it, or all of them
       // when the podium has no labels or no picture at all.
       const textFrom = isPictured && isZoomed ? 3 : 0
-      const textRows = !isPictured ? RANK_ROWS : !isZoomed ? PODIUM_LIST_NARROW : hasRight ? PODIUM_LIST : PODIUM_LIST_BELOW
+      const textRows = !isPictured ? fit.listRows : !isZoomed ? PODIUM_LIST_NARROW : hasRight ? PODIUM_LIST : PODIUM_LIST_BELOW
       const listedRows = shown === null ? [] : shown.rows.slice(textFrom, textFrom + textRows)
       const mine =
         shown !== null && shown.me !== null && !hasLeft && !shown.rows.slice(0, textFrom + textRows).some(row => row.name === name) ? (
@@ -3010,7 +3078,7 @@ export const register: Register = on => {
       })
       const cardWidth = Math.round(THEME.share.width * THEME.share.scale)
       const cardHeight = Math.round(THEME.share.height * THEME.share.scale)
-      const hasPicture = slotPx >= cardWidth && shareFits(cardHeight, mode === 'full', strayRows)
+      const hasPicture = slotPx >= cardWidth && shareFits(cardHeight, mode === 'full', aroundRows, budget)
       // Beside the picture only when the text has room to be read; under it would add rows the band has no height for.
       const hasLines = !hasPicture || slotPx >= cardWidth + SHARE_TEXT_PX
       panel = (
@@ -3065,62 +3133,6 @@ export const register: Register = on => {
           <Button key="back-home" variant="primary" label="Back home" onPress={guarded($, () => leaveVisit($))} />
         </Box>
       )
-    }
-
-    // The header, the tabs and the action slot are built from what the band knows, so each is tested alone.
-    const ui = $.ui.resolve(e)
-    const acts: Acts = {
-      chest: guarded($, async () => {
-        const won = await doChest($)
-        // Only the Full band has a tab to show the prize in; the others say it in the line beneath.
-        if (won !== null && mode !== 'full') {
-          await update($, note, () => `Daily chest: +${won.chest} XP`)
-        }
-      }),
-      claim: guarded($, () => doClaim($)),
-      collapse: height =>
-        guarded($, async () => {
-          await setCollapse($, height)
-          // The shorter heights have no tab to clear a note, and 1-Line must stay one row.
-          await update($, note, () => '')
-        }),
-      share: guarded($, () => setSharing($, was => !was)),
-      tab: target => guarded($, () => showTab($, target, !hasArt)),
-    }
-    const isSky = hasArt && skyLine !== ''
-    const ctxReading = (await read($, isCtxShown)) ? await ctxPercent($) : null
-    const band: BandInput = {
-      acts,
-      bar: width => art(xpBarSvg(v.into, v.need, Math.round(width), BAR_HEIGHT), `${v.into} of ${v.need} XP to Lv ${v.level + 1}`, Math.round(width), BAR_HEIGHT),
-      columns: e.props.bodyColumns,
-      ctx: ctxReading?.percent ?? null,
-      ctxTokens: ctxReading?.tokens ?? null,
-      hasArt,
-      isSky,
-      isSharing: isShareOpen,
-      label: isSky ? skyLine : sentenceOf(state, named, `${v.title} · ${named}`),
-      mode,
-      open,
-      owned,
-      ready,
-      slot: actionSlot(ui, { acts, mode, open, ready, v }, guest !== null),
-      stage,
-      stageGlyph: stageGlyphOf(stage.name, room.species),
-      state,
-      tabEnd:
-        !hasArt && mode === 'full' && open === 'room' && guest === null ? (
-          <Button
-            key="customize"
-            label={isCustomOpen ? 'Done' : 'Customize'}
-            dimColor={!isCustomOpen}
-            onPress={guarded($, () => update($, isCustomizing, was => !was))}
-          />
-        ) : null,
-      v,
-      visit:
-        hasArt && mode === 'full' && open === 'room' && guest === null
-          ? { isAsking, onPress: guarded($, () => update($, isVisitOpen, was => !was)) }
-          : null,
     }
 
     // The terminal's band is cut to its height before anything else is drawn; the other surfaces scroll what is taller.

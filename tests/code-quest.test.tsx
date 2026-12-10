@@ -775,8 +775,9 @@ test('the wall is built from the slot: 2, 3, 4 or 5 columns, four rows at most, 
   await $.command.run(typed('badges'))
   const rows = [
     // columns of the slot, the wall's height, how many cells the chip stands for, the keepsake strip, the sky book line
-    { columns: 48, wall: 184, hidden: 8, strip: false, book: true },
-    { columns: 64, wall: 184, hidden: 4, strip: false, book: true },
+    // Narrower than 90 the header wraps onto two more rows, and the wall gives them a row of medals.
+    { columns: 48, wall: 138, hidden: 10, strip: false, book: true },
+    { columns: 64, wall: 138, hidden: 7, strip: false, book: true },
     { columns: 90, wall: 184, hidden: 0, strip: false, book: true },
     { columns: 120, wall: 138, hidden: 0, strip: true, book: true },
   ]
@@ -1003,6 +1004,18 @@ test('a day with only the chest opened is a missed day', async ($, on) => {
   await $.turn.start({ text: 'go', turnId: 't1' })
   await $.turn.complete(answered('t1'))
   expect((await $.command.run(typed(''))).text).toContain('Streak: 1 days (best 4)')
+})
+
+test('the chest sends the leaderboard the streak you stand on, not one it counted for itself', async ($, on) => {
+  const sent: Sent[] = []
+  engine(on, [], sent)
+  mock.store(on, { profile: { xp: 300, day: '2026-12-07', streak: 4, bestStreak: 4, badges: [] }, ...PLAYER })
+  mock.clock(on, { now: NOW })
+
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+  await $.command.run(typed('chest'))
+  const scores = sent.filter(call => call.url.endsWith('/api/score')).map(call => (JSON.parse(call.body) as { streak: number }).streak)
+  expect(scores).toEqual([4])
 })
 
 test('a gap longer than the rest days starts the streak again and keeps them', async ($, on) => {
@@ -1763,8 +1776,8 @@ const treeHeightOf = (node: unknown): number => {
   return inner + (props.borderStyle === undefined ? 0 : THEME.band.row)
 }
 
-// The header is a column of rows: two where the slot is wide, three or four where it is narrow. The budget has the first
-// row in it; the others are the layout's own and come on top, so a panel is held to the height it always had.
+// The header is a column of rows: two where the slot is wide, three or four where it is narrow. The budget was set with
+// the second row on top; the rows it wraps onto are in the budget, so a panel under them gives way by as many rows.
 const headerRowsOf = (node: unknown): number => {
   if (typeof node !== 'object' || node === null) {
     return 0
@@ -1776,7 +1789,7 @@ const headerRowsOf = (node: unknown): number => {
 
   return Math.max(0, ...children.map(headerRowsOf))
 }
-const heightOf = (node: unknown): number => treeHeightOf(node) - Math.max(0, headerRowsOf(node) - 1) * THEME.band.row
+const heightOf = (node: unknown): number => treeHeightOf(node) - (headerRowsOf(node) > 1 ? THEME.band.row : 0)
 
 test('no height and no tab grows past the band budget, and every picture stays under the drawing limit', async ($, on) => {
   engine(on)
@@ -1946,13 +1959,14 @@ test('ranks past the third place list them as text; where the slot is narrower t
     const podium = await svgNamed(band, /^Podium/)
     const texts = await textsOf(band)
     const isZoomed = widthOf(columns) >= 360
-    expect(podium?.props.width, `${columns} columns`).toBe(isZoomed ? 360 : 240)
+    // At 40 columns the header takes five rows, and the places go to text.
+    expect(podium?.props.width, `${columns} columns`).toBe(isZoomed ? 360 : undefined)
     expect(String(podium?.props.source).includes('>Ada</text>'), `${columns} columns`).toBe(isZoomed)
     // Narrower than 360 px the names are only text: the podium's own would be under 11 px.
     expect(texts.includes('Ada'), `${columns} columns`).toBe(!isZoomed)
     // Fourth place on: four beside the podium; with no room beside it one row under it (you, when you are outside the list);
-    // unlabeled, the first three and you.
-    expect(texts.includes('Di'), `${columns} columns`).toBe(columns >= 64)
+    // with no podium, the first five as text.
+    expect(texts.includes('Di'), `${columns} columns`).toBe(columns >= 64 || podium === undefined)
     expect(texts.includes('Fay'), `${columns} columns`).toBe(columns >= 64)
     // Eighth is you, outside the list: the line says where you stand, in the left column when there is one.
     expect(texts.some(text => text.includes('#8')), `${columns} columns`).toBe(true)
@@ -2081,9 +2095,11 @@ test('the share panel opens in every height under the budget, says it in words w
       expect(used + THEME.band.chrome, `${mode} at ${columns} columns`).toBeLessThan(THEME.band.budget)
       // The room's strip does not stand under it, and the card is never scaled below 0.6.
       expect(await roomOf(band)).toBeUndefined()
-      expect((await svgNamed(band, /^Share card/))?.props.width).toBe(372)
-      // The text of the card sits beside the picture from 592 px, and only then.
-      expect((await band.find({ type: 'Text', text: /^Code Quest · / })) !== undefined, `${columns} columns`).toBe(widthOf(columns) >= 592)
+      // Under a header wrapped onto four rows (64 columns) the card gives way to its words; 1-Line has no header.
+      const hasCard = mode === 'line' || columns >= 90
+      expect((await svgNamed(band, /^Share card/))?.props.width, `${mode} at ${columns} columns`).toBe(hasCard ? 372 : undefined)
+      // The text of the card sits beside the picture from 592 px, and stands for it where it is not drawn.
+      expect((await band.find({ type: 'Text', text: /^Code Quest · / })) !== undefined, `${columns} columns`).toBe(!hasCard || widthOf(columns) >= 592)
       await band.press({ key: 'share-close' })
       await band.unmount()
     }
@@ -2152,7 +2168,7 @@ test('a waiting prompt and the agents at work above Ranks or Share take height f
   agents = [agentAt('a1', 'running', 'One', 3)]
   await $.turn.start({ text: 'go', turnId: 't1' })
   expect(await measure('one row', 'ranks', 120)).toMatchObject({ podium: true, install: true })
-  expect(await measure('one row', 'ranks', 40)).toMatchObject({ podium: true, install: false })
+  expect(await measure('one row', 'ranks', 64)).toMatchObject({ podium: true, install: false })
   expect(await measure('one row', 'full', 90)).toMatchObject({ card: false, words: true })
   expect((await measure('one row', 'room', 90)).card).toBe(true)
 
