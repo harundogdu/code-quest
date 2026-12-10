@@ -764,6 +764,44 @@ const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilte
   }
 }
 
+// Over Ranks, the band's header, the tabs and the period row are text rows the panel always has.
+const RANKS_FIXED_ROWS = 3
+// The install row sits in a round frame: its line and the frame's two edges.
+const INSTALL_ROWS = 2
+
+type RanksPlan = { isPicture: boolean; hasInstall: boolean }
+
+// Fits the ranks under the band's height as planWall fits the wall: the podium and the install row as they are where
+// they fit, then the podium without the install row, then the places as a text list. `strayRows` as in planWall.
+const planRanks = (slotPx: number, strayRows: number): RanksPlan => {
+  const { budget, chrome, row: textRow } = THEME.band
+  const room = budget - 1 - chrome - (RANKS_FIXED_ROWS + strayRows) * textRow
+  const isZoomed = slotPx >= PODIUM_ZOOM_PX
+  const hasRight = isZoomed && slotPx >= PODIUM_SIDE_PX
+  // Without a column beside it, the podium has its places under it: one under a zoomed one, a few and you under a small one.
+  const below = hasRight ? 0 : isZoomed ? PODIUM_LIST_BELOW : PODIUM_LIST_NARROW + 1
+  const picture = Math.round(THEME.podium.height * (isZoomed ? THEME.podium.zoom : 1)) + below * textRow
+  const install = INSTALL_ROWS * textRow
+  if (picture + install <= room) {
+    return { isPicture: true, hasInstall: true }
+  }
+  if (picture <= room) {
+    return { isPicture: true, hasInstall: false }
+  }
+
+  return { isPicture: false, hasInstall: (RANK_ROWS + 1) * textRow + install <= room }
+}
+
+// Over the share panel, the band's header and the panel's own row of buttons, and the tabs where Full has them.
+const SHARE_FIXED_ROWS = 2
+
+// Whether the share card's picture fits under the band's height; where it does not, the card's text lines stand for it.
+const shareFits = (cardHeight: number, hasTabs: boolean, strayRows: number): boolean => {
+  const { budget, chrome, row: textRow } = THEME.band
+
+  return cardHeight <= budget - 1 - chrome - (SHARE_FIXED_ROWS + (hasTabs ? 1 : 0) + strayRows) * textRow
+}
+
 // ---------------------------------------------------------------- engine glue
 
 // A bug in a game must never get in the way of the work: it is said once, then kept quiet.
@@ -2429,6 +2467,10 @@ export const register: Register = on => {
     // While the share panel is up no tab is the open one: the panel is in the tab body's place.
     const open: Tab = mode !== 'full' || isShareOpen ? 'none' : shownTab === 'none' ? (hasArt ? 'room' : 'none') : shownTab
     const showsScene = hasArt && !isShareOpen && (mode === 'room' || (mode === 'full' && (open === 'room' || guest !== null)))
+    // The ranks and the share panel say a note in a row of their own, so a copy's "on the clipboard" costs no height.
+    const isNoteInPanel = hasArt && guest === null && (isShareOpen || (open === 'ranks' && joined !== null))
+    // The text rows the band stacks around the open tab: a waiting prompt, the agents at work, a note under the band.
+    const strayRows = (waitedOn === '' ? 0 : 1) + crewRows + (said === '' || isNoteInPanel ? 0 : 1)
     // The room is drawn for the slot's width, so its sides and its height follow the panel.
     const roomPx = e.props.bodyColumns * THEME.px.cell
     // A friend's room is shown as it stands at rest, every lantern lit for the visit.
@@ -2550,7 +2592,7 @@ export const register: Register = on => {
       const everyItem = wallItemsOf(v)
       const filtered = filterWall(everyItem, filter)
       const slotPx = e.props.bodyColumns * THEME.px.cell
-      const plan = planWall(slotPx, filtered, filter, (waitedOn === '' ? 0 : 1) + (said === '' ? 0 : 1) + crewRows)
+      const plan = planWall(slotPx, filtered, filter, strayRows)
       const wall = badgeWallSvg(plan.shown, slotPx, plan.columns, plan.hidden)
       const counts: Record<BadgeFilter, string> = {
         all: String(BADGES.length),
@@ -2611,15 +2653,18 @@ export const register: Register = on => {
       const name = joined?.name ?? ''
       const slotPx = e.props.bodyColumns * THEME.px.cell
       const isZoomed = slotPx >= PODIUM_ZOOM_PX
-      const hasLeft = hasArt && slotPx >= PODIUM_SIDES_PX
-      const hasRight = hasArt && isZoomed && slotPx >= PODIUM_SIDE_PX
+      // The terminal's band is cut to its rows elsewhere; the others give the podium up before they grow past their height.
+      const fit = hasArt ? planRanks(slotPx, strayRows) : { isPicture: false, hasInstall: true }
+      const isPictured = hasArt && fit.isPicture
+      const hasLeft = isPictured && slotPx >= PODIUM_SIDES_PX
+      const hasRight = isPictured && isZoomed && slotPx >= PODIUM_SIDE_PX
       const rankRow = (row: BoardRow) => {
         const isMe = row.name === name
 
         return (
           <Box key={`row-${row.rank}-${row.name}`} flexDirection="row" gap={1}>
-            <Text dimColor={!hasArt || row.rank > 3} tabular>
-              {!hasArt && !isPlain && row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}
+            <Text dimColor={!isPictured || row.rank > 3} tabular>
+              {!isPictured && !isPlain && row.rank <= 3 ? (MEDALS[row.rank - 1] ?? '') : `${row.rank}.`.padStart(3)}
             </Text>
             <Box flexGrow={1} flexShrink={1}>
               <Text bold={isMe} color={isMe ? 'claude' : undefined} wrap="truncate-end">
@@ -2634,8 +2679,8 @@ export const register: Register = on => {
       }
       // Rows the panel lists as text: beside the podium, under it when there is no room beside it, or all of them
       // when the podium has no labels or no picture at all.
-      const textFrom = hasArt && isZoomed ? 3 : 0
-      const textRows = !hasArt ? RANK_ROWS : !isZoomed ? PODIUM_LIST_NARROW : hasRight ? PODIUM_LIST : PODIUM_LIST_BELOW
+      const textFrom = isPictured && isZoomed ? 3 : 0
+      const textRows = !isPictured ? RANK_ROWS : !isZoomed ? PODIUM_LIST_NARROW : hasRight ? PODIUM_LIST : PODIUM_LIST_BELOW
       const listedRows = shown === null ? [] : shown.rows.slice(textFrom, textFrom + textRows)
       const mine =
         shown !== null && shown.me !== null && !hasLeft && !shown.rows.slice(0, textFrom + textRows).some(row => row.name === name) ? (
@@ -2721,7 +2766,15 @@ export const register: Register = on => {
               <Button key="period-week" label="This week" dimColor={period !== 'week'} onPress={guarded($, () => loadBoard($, 'week'))} />
               <Button key="period-all" label="All time" dimColor={period !== 'all'} onPress={guarded($, () => loadBoard($, 'all'))} />
               <Box flexGrow={1} />
-              <Text dimColor>{`you: ${joined.name}`}</Text>
+              <Box flexShrink={1}>
+                {isNoteInPanel && said !== '' ? (
+                  <Text color={THEME.color.amber} wrap="truncate-end">
+                    {said}
+                  </Text>
+                ) : (
+                  <Text dimColor wrap="truncate-end">{`you: ${joined.name}`}</Text>
+                )}
+              </Box>
             </Box>
             {shown === null ? (
               <Text dimColor>Loading…</Text>
@@ -2731,7 +2784,7 @@ export const register: Register = on => {
               <Text dimColor>{period === 'week' ? 'Nobody has scored this week yet. Be the first.' : 'Nobody has scored yet. Be the first.'}</Text>
             ) : (
               <Box flexDirection="column" rowGap="sm">
-                {hasArt && (
+                {isPictured && (
                   // The first three stand on the podium; your week and the places after them sit beside it.
                   <Box flexDirection="row" alignItems="center" gap={2} flexWrap="wrap" rowGap="sm">
                     {hasLeft && (
@@ -2757,14 +2810,14 @@ export const register: Register = on => {
                     )}
                   </Box>
                 )}
-                {(!hasArt || !hasRight) && (
+                {(!isPictured || !hasRight) && (
                   <Box flexDirection="column" rowGap="sm">
                     {/* Under a zoomed podium the band has height for one row: where you stand, or else the next place. */}
-                    {hasArt && isZoomed && mine !== null ? mine : listedRows.map(row => rankRow(row))}
-                    {!(hasArt && isZoomed) && mine}
+                    {isPictured && isZoomed && mine !== null ? mine : listedRows.map(row => rankRow(row))}
+                    {!(isPictured && isZoomed) && mine}
                   </Box>
                 )}
-                {install}
+                {fit.hasInstall && install}
               </Box>
             )}
           </Box>
@@ -2883,7 +2936,7 @@ export const register: Register = on => {
       })
       const cardWidth = Math.round(THEME.share.width * THEME.share.scale)
       const cardHeight = Math.round(THEME.share.height * THEME.share.scale)
-      const hasPicture = slotPx >= cardWidth
+      const hasPicture = slotPx >= cardWidth && shareFits(cardHeight, mode === 'full', strayRows)
       // Beside the picture only when the text has room to be read; under it would add rows the band has no height for.
       const hasLines = !hasPicture || slotPx >= cardWidth + SHARE_TEXT_PX
       panel = (
@@ -2893,9 +2946,15 @@ export const register: Register = on => {
             <Button key="share-close" label="Close" dimColor onPress={guarded($, () => update($, isSharing, () => false))} />
             <Box flexGrow={1} />
             <Box flexShrink={1}>
-              <Text dimColor wrap="truncate-end">
-                Counts only: no name, no path.
-              </Text>
+              {said !== '' ? (
+                <Text color={THEME.color.amber} wrap="truncate-end">
+                  {said}
+                </Text>
+              ) : (
+                <Text dimColor wrap="truncate-end">
+                  Counts only: no name, no path.
+                </Text>
+              )}
             </Box>
           </Box>
           <Box flexDirection="row" alignItems="flex-start" gap={2} flexWrap="wrap" rowGap="sm">
@@ -3124,7 +3183,7 @@ export const register: Register = on => {
           )}
         {framed}
         {crewStrip}
-        {said !== '' && <Text color={THEME.color.amber}>{said}</Text>}
+        {said !== '' && !isNoteInPanel && <Text color={THEME.color.amber}>{said}</Text>}
       </Box>
     )
   })

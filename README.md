@@ -63,6 +63,8 @@ what the new one saved.
   The ranks panel stands this week's (or all time's) first three on a podium with their companions, and lists the
   next places beside it. Until friends join, the empty places are dashed open seats, and an install row with a Copy
   button holds the command to pass on. On a narrow band the podium drops its labels and the names run as a list.
+  While a prompt waits on you or agents are at work, their rows keep their place and the panel gives way: first the
+  install row goes, then the podium turns into the list.
 - **On the terminal.** There is no picture, so the band is text rows that never take more than the height Claude Code
   gives it. Room is a five-row scene in characters (the companion at its desk, your level and bar, streak, state and
   quests) with a last row naming `/quest full`, `room` and `line`, since a terminal has no height buttons. When the rows
@@ -71,7 +73,8 @@ what the new one saved.
   the room go: `*` stands for the streak, `Lv` and the bar stay.
 - **Share card.** The ↗ button in the header opens a picture of your level, streak and best badges in place of the
   tab. Copy card text puts the same few lines on the clipboard, and Close (or ↗ again, or any tab) puts the tab back.
-  It carries counts only: no name, path or repository.
+  It carries counts only: no name, path or repository. Where the band has no height left for the picture, as while
+  agents are at work, the card's lines stand in for it.
 - **Context pill.** Off by default. `/quest ctx` shows how full the context window is as `ctx 24%` in the header at
   any width, amber from 70% and red from 90%. It reads a figure Claude Code already has and
   costs no model tokens.

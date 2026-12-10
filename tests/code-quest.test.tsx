@@ -2006,6 +2006,75 @@ test('the share panel opens in every height under the budget, says it in words w
   await terminal.unmount()
 })
 
+test('a waiting prompt and the agents at work above Ranks or Share take height from the picture, not from the budget', async ($, on) => {
+  const rows = [row(1, 'Ada', 900), row(2, 'Bo', 800), row(3, 'Cy', 700), row(4, 'Di', 600), row(5, 'Ed', 500), row(6, 'Fay', 400), row(7, 'Gus', 300), row(8, 'Harun', 200, 3)]
+  let agents: AgentInfo[] = []
+  engine(on, [], [], [], () => agents, () => rows)
+  on('classic.PermissionRequest', () => ({}))
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+  mock.store(on, { ...SPROUT, ...PLAYER })
+  mock.clock(on, { now: NOW })
+  await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
+
+  const measure = async (label: string, view: 'ranks' | 'full' | 'room' | 'line', columns: number) => {
+    await $.command.run(typed(view))
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+    if (view !== 'ranks') {
+      await band.press({ key: 'share' })
+    }
+    // A copy says so in the panel's own row; the install row may be put away, and with it its Copy button.
+    const copy = view === 'ranks' ? 'copy-install' : 'share-copy'
+    const canCopy = (await band.find({ type: 'Button', key: copy })) !== undefined
+    if (canCopy) {
+      await band.press({ key: copy })
+    }
+    const where = `${label}: ${view} at ${columns} columns`
+    if (canCopy) {
+      expect(await band.find({ type: 'Text', text: /on the clipboard/ }), where).toBeDefined()
+    }
+    // The panel under test is the one drawn.
+    expect(await band.find({ type: 'Button', key: view === 'ranks' ? 'period-week' : 'share-close' }), where).toBeDefined()
+    expect(heightOf(await band.drawn()) + THEME.band.chrome, where).toBeLessThan(THEME.band.budget)
+    const drawn = {
+      podium: (await svgNamed(band, /^Podium/)) !== undefined,
+      install: (await band.find({ type: 'Button', key: 'copy-install' })) !== undefined,
+      card: (await svgNamed(band, /^Share card/)) !== undefined,
+      words: (await band.find({ type: 'Text', text: /^Code Quest · / })) !== undefined,
+    }
+    if (view !== 'ranks') {
+      await band.press({ key: 'share-close' })
+    }
+    await band.unmount()
+
+    return drawn
+  }
+
+  // With nothing above them, a copy keeps the podium, the install row and the card as they were.
+  expect(await measure('calm', 'ranks', 120)).toMatchObject({ podium: true, install: true })
+  for (const view of ['full', 'room', 'line'] as const) {
+    expect((await measure('calm', view, 90)).card, view).toBe(true)
+  }
+
+  // One agent: the narrow podiums put the install row away first.
+  agents = [agentAt('a1', 'running', 'One', 3)]
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  expect(await measure('one row', 'ranks', 120)).toMatchObject({ podium: true, install: true })
+  expect(await measure('one row', 'ranks', 40)).toMatchObject({ podium: true, install: false })
+  expect(await measure('one row', 'full', 90)).toMatchObject({ card: false, words: true })
+  expect((await measure('one row', 'room', 90)).card).toBe(true)
+
+  // The most there can be: a waiting prompt, three agents and the tally. The places go to text, the card to its words.
+  agents = [agentAt('a1', 'running', 'One', 3), agentAt('a2', 'running', 'Two', 2), agentAt('a3', 'running', 'Three', 1), agentAt('a4', 'running', 'Four', 1)]
+  await $.turn.start({ text: 'go', turnId: 't2' })
+  await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' } })
+  for (const columns of [40, 48, 64, 90, 120]) {
+    expect(await measure('busy', 'ranks', columns)).toMatchObject({ podium: false })
+    for (const view of ['full', 'room', 'line'] as const) {
+      expect(await measure('busy', view, columns)).toMatchObject({ card: false, words: true })
+    }
+  }
+})
+
 // ---------------------------------------------------------------- Phase 2: the room reacts
 
 const sourceOf = async (band: Drawn) => String((await roomOf(band))?.props.source)
