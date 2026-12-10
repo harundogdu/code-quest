@@ -29,7 +29,7 @@ claude plugin install code-quest --marketplace harundogdu/code-quest
 In the desktop app, where `/plugin` does not run: click + next to the prompt box, then Plugins, Add marketplace with
 `harundogdu/code-quest`, then Add plugin.
 
-Built and tested on Claude Code 2.1.336. It draws in the terminal, in VS Code and in the desktop app.
+Built and tested on Claude Code 2.1.337. It draws in the terminal, in VS Code and in the desktop app.
 
 ## Update
 
@@ -60,7 +60,8 @@ what the new one saved.
 
   `/quest quests`, `badges` and `ranks` open that tab in Full for the session, and the height you chose comes back
   next time.
-  The ranks panel stands this week's (or all time's) first three on a podium with their companions, and lists the
+  Until you join, the ranks panel is a nickname field. After `/quest join`, it stands this week's (or all time's)
+  first three on a podium with their companions, and lists the
   next places beside it. Until friends join, the empty places are dashed open seats, and an install row with a Copy
   button holds the command to pass on. On a narrow band the podium drops its labels and the names run as a list.
   While a prompt waits on you or agents are at work, their rows keep their place and the panel gives way: first the
@@ -76,14 +77,15 @@ what the new one saved.
   It carries counts only: no name, path or repository. Where the band has no height left for the picture, as while
   agents are at work, the card's lines stand in for it.
 - **Context pill.** Off by default. `/quest ctx` shows how full the context window is as `ctx 24%` in the header at
-  any width, amber from 70% and red from 90%. It reads a figure Claude Code already has and
+  any width, amber from 70% and red from 90%. Where it costs no extra header row, the token count follows
+  (`ctx 24% · 48k tok`). It reads a figure Claude Code already has and
   costs no model tokens.
 - **Waiting on you.** When Claude asks you a question, waits for you to approve its plan or needs your OK to use a
   tool, a red ! heads the band and pulses over your companion. It goes as soon as you answer.
 - **The room.**
   - It reacts to what the agent is doing, with still signals and slow movement. While it edits, the screen lights up
     with code lines and a cyan light, two snippets float above the companion and its arms reach onto the keys (the title
-    reads `Sprout is typing`). While a test command runs, the screen shows test rows, two lights
+    reads `Sprout is typing`, unless the band is naming the day's sight or visitor). While a test command runs, the screen shows test rows, two lights
     glow green and amber, and the companion leans in (`Sprout is testing`). When a turn ends in an answer, the
     companion cheers for six seconds with one jump and a burst of confetti that then rests where it fell. When your
     level goes up, one ring of light leaves the companion.
@@ -94,7 +96,7 @@ what the new one saved.
   - The room is a flat one: a wall, a string of lights, a shelf, a pennant with your level, a floor lamp, your companion
     on a low stand, a laptop on the floor, a window with a sill, a mug and a plant, all standing on one floor line.
     It is drawn at the panel's width, at most 165 px tall, and the wall runs on past both sides of a wider panel.
-  - A bulb on the string lights up for each badge you earn, flowers bloom on the sill for finished quests, and a chest
+  - A bulb on the string lights up for each badge you earn, a flower blooms on the sill for each quest you claim, and a chest
     waits on the floor.
   - In December the bulbs turn red and green, snow falls outside the window and your companion wears a scarf,
     until Twelfth Night.
@@ -102,8 +104,10 @@ what the new one saved.
   - The moon follows its real phase, to within a day, and the yearly meteor showers (Perseids, Geminids and the
     rest) fall on their nights.
   - About one day in three brings a rare sight: a comet, the northern lights, a rainbow or a hot-air balloon.
-  - The band names the day's sight next to your level.
-  - About two days a week a visitor sits on the window sill all day: a robin, a snail, a hedgehog or a butterfly.
+  - The band names the day's sight next to your level, in place of the title. A daytime sight (a rainbow, a balloon)
+    is named until 19:00; a night one all day.
+  - About two days a week a visitor sits on the window sill all day: a robin, a snail, a hedgehog or a butterfly. On a
+    day with no sight to name, the band names the visitor (`Robin on the sill`).
   - The sky book in the badges panel stamps each meteor shower, full moon, rare sight and visitor you work through,
     fifteen in all, and tells you what tomorrow brings.
 
@@ -135,7 +139,7 @@ what the new one saved.
   rest days for the next one.
 - **Today's card.** "Copy today's card" in the quests panel, or `/quest card`, gives you a few lines to paste into a
   chat: level, streak, badges, today's XP and counts, and the sky. It holds no nickname, file or repository name.
-- **Badges.** Fifteen of them, from your first green test to a ten-day streak. The wall draws each as a hexagon
+- **Badges.** Fifteen of them, from your first finished turn to a hundred turns, ten pull requests or a ten-day streak. The wall draws each as a hexagon
   medal: gold once earned, a ring and a count of how far along you are while it is in progress, a lock when it is
   not started. Four filters sit above it: All, Unlocked, In progress and Relics. Relics is the keepsake shelf and the
   sky book, with unfound keepsakes as silhouettes and their rarity named. A narrow band shows fewer medals per row
@@ -172,7 +176,8 @@ what the new one saved.
   the chest still do, so a long day climbs a level, not five.
 - **Only what runs counts.** A command earns its bonus only when it really runs and succeeds. Mentioning it
   (`cat jest.config.js`, `echo "git commit"`) or asking for `--help` earns nothing. A failing test earns nothing
-  either, but making it pass in the same session earns the Red to green badge.
+  either, but making it pass in the same session earns the Red to green badge. A command run in the background earns
+  no bonus, since its result is not known when the call returns.
 - **Levels.** Each level takes 50 XP more than the one before: 100 XP from Lv 1 to 2, 150 from Lv 2 to 3, and so on.
   Titles run from Intern to Legend at Lv 30.
 - **Streak.** Any day you work with Claude counts.
@@ -193,7 +198,7 @@ what the new one saved.
 | `/quest visit <code>` | Visit a friend's room until your next prompt |
 | `/quest join <nickname>` | Join the leaderboard (run it again to rename) |
 | `/quest leave` | Leave the leaderboard and delete your row |
-| `/quest hide` / `show` | Mute or bring back the band, spinner words and toasts (XP still counts) |
+| `/quest hide` / `show` | Mute or bring back the band, spinner words, toasts and the level-up and badge cards (XP still counts) |
 
 ## Privacy
 
@@ -209,6 +214,8 @@ Nothing leaves your machine until you run `/quest join <nickname>`. After that, 
 - your current streak;
 - how many badges you have.
 
+Each call also carries the id and token the server gave you when you joined, so only you can change your row.
+
 It never sends code, prompts, file names, repository names or anything about your machine. That is the only host
 the code calls, written once in `hooks/register.tsx` (`BOARD_URL`). `/quest leave` deletes your row from the server.
 
@@ -221,6 +228,9 @@ dependency to install.
 | --- | --- |
 | `hooks/register.tsx` | The hooks: XP rules, quests, rest days, the chest, the agent strip, visits, the sky book, the leaderboard client and the band |
 | `hooks/art.ts` | Every drawing as plain SVG text: the room, the sky, the companion, badges, keepsakes and the chest |
+| `hooks/companion.ts` | The species, their stage names and their colours |
+| `hooks/views.ts` | The landscapes in the window |
+| `hooks/terminal.ts` | The terminal's text rows: the status line, the quests line and the room in characters |
 | `types/index.d.ts` | The values the plugin keeps in session state, and their shapes |
 | `tests/code-quest.test.tsx` | Tests that run the hooks against a mock engine |
 | `.claude-plugin/` | The manifest, the marketplace entry and the icon |
@@ -259,10 +269,12 @@ npx -p typescript tsc -p .
 `tsc` needs the API types that Claude Code writes to `.claude-plugin/types/` when it loads your clone, so run step 3
 above once first.
 
-To look at a drawing on its own, write it to a file and open it in a browser (Node 22.18 or later):
+To look at a drawing on its own, write it to a file with bun and open it in a browser. Save this as `draw.ts` in the
+repository's folder, then run `bun draw.ts`:
 
-```
-node -e "import('./hooks/art.ts').then(art => require('fs').writeFileSync('chest.svg', art.chestSvg(30, 'egg')))"
+```ts
+import { chestSvg } from './hooks/art'
+await Bun.write('chest.svg', chestSvg(30, 'egg'))
 ```
 
 ### Ground rules

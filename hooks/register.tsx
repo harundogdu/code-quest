@@ -20,6 +20,7 @@ import {
   nookSvg,
   podiumSvg,
   readRoomCode,
+  ROOM_CODE_SHAPE,
   relicsSvg,
   roomCodeOf,
   roomSizeOf,
@@ -1577,7 +1578,7 @@ const startVisit = async ($: EngineInterface, text: string) => {
     return { isVisiting: false, text: 'That room code is from a newer Code Quest. Update to visit it.' }
   }
   if (guest === null) {
-    return { isVisiting: false, text: 'That does not look like a room code. It starts with cq1 and has 15 letters and digits.' }
+    return { isVisiting: false, text: `That does not look like a room code. ${ROOM_CODE_SHAPE}` }
   }
   await update($, visiting, () => text.trim().toLowerCase())
 

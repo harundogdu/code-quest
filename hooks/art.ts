@@ -55,7 +55,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.24.1'
+export const VERSION = '0.24.2'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -553,6 +553,9 @@ const FIND_IDS = FINDS.map(find => find.id)
 const toBits = <T,>(all: readonly T[], have: readonly T[]) => all.reduce((n, item, i) => (have.includes(item) ? n | (1 << i) : n), 0)
 const fromBits = <T,>(all: readonly T[], n: number) => all.filter((_, i) => ((n >> i) & 1) === 1)
 const base36 = (n: number, width: number) => n.toString(36).padStart(width, '0')
+
+// What a room code looks like today, for the line that turns a pasted word away.
+export const ROOM_CODE_SHAPE = `It starts with ${ROOM_CODE} and is ${ROOM_CODE.length + bodyLength(DECOR.length)} letters and digits long.`
 
 export const roomCodeOf = (v: Visit) =>
   ROOM_CODE +
