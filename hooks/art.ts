@@ -43,7 +43,9 @@ export const THEME = {
   // The room is drawn on a 720 x 165 canvas and shown at the slot's width, at most `maxPx` tall; where the panel
   // has less height than that, it shrinks no further than `minPx`, and past that only to `tightPx`, when the band has
   // nothing else left to fold and the alternative is to take the customizer away.
-  room: { width: 720, height: 165, maxPx: 165, minPx: 90, tightPx: 48 },
+  // `bleedPx`: the widest box a host may draw the room in at the height it was given. VS Code fills the band's
+  // width whatever the columns say, so the wall and the string run on that far and the slice cuts only the sides.
+  room: { width: 720, height: 165, maxPx: 165, minPx: 90, tightPx: 48, bleedPx: 1600 },
   // Measured on the owner's VS Code, in CSS px (the screenshot was 1.1 times that, from the medal rows and the podium
   // steps): a row of Buttons with the gap under it is 32 px, and the host showed `window` px of the band's content
   // before it scrolled when it gave the band `maxRows` 12 (the store's `band-seen`). A shorter host gets the same px a
@@ -60,7 +62,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.28.2'
+export const VERSION = '0.28.3'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -1599,7 +1601,10 @@ export const nookSvg = (n: Nook) => {
 
   const [shelfTone, standTone, floorTone] = DESKS[n.decor.desk] ?? ['#4E3B31', '#27272A', '#14151D']
   const isWinter = d.getMonth() === 11 || (d.getMonth() === 0 && d.getDate() <= 6)
-  const { width: shownWidth, height: shownHeight, span } = roomSizeOf(n.width, n.maxPx)
+  const { width: shownWidth, height: shownHeight, span: shownSpan } = roomSizeOf(n.width, n.maxPx)
+  // The wall runs on past what the box was told, so a host that draws it wider at this height cuts only the sides:
+  // at the width given the slice still shows `shownSpan`, as before.
+  const span = Math.max(shownSpan, (THEME.room.bleedPx * THEME.room.height) / shownHeight)
   const left = Number((THEME.room.width / 2 - span / 2).toFixed(2))
   const right = left + span
 
@@ -1611,11 +1616,13 @@ export const nookSvg = (n: Nook) => {
   ]
     .map(x => `<line x1="${x}" y1="0" x2="${x}" y2="138"/>`)
     .join('')
-  // The string hangs from three anchors; past both sides it goes on, mirrored, with no bulbs of its own.
+  // The string hangs from three anchors; past both sides it goes on in swags as wide, with no bulbs of its own.
+  const swag = (from: number, to: number) =>
+    `<path d="M ${from} 15 Q ${(from + to) / 2} 35 ${to} 15" fill="none" stroke="#3F3F4E" stroke-width="1.4"/>`
   const string =
     '<path d="M 0 15 Q 170 36 350 14 Q 530 35 720 15" fill="none" stroke="#3F3F4E" stroke-width="1.4"/>' +
-    (left < 0 ? '<path d="M -350 14 Q -170 36 0 15" fill="none" stroke="#3F3F4E" stroke-width="1.4"/>' : '') +
-    (right > 720 ? '<path d="M 720 15 Q 890 35 1070 14" fill="none" stroke="#3F3F4E" stroke-width="1.4"/>' : '')
+    Array.from({ length: Math.max(0, Math.ceil(-left / 360)) }, (_, i) => swag(-360 * (i + 1), -360 * i)).join('') +
+    Array.from({ length: Math.max(0, Math.ceil((right - 720) / 360)) }, (_, i) => swag(720 + 360 * i, 720 + 360 * (i + 1))).join('')
   // One bulb for each badge: a lit one for every badge earned, and a dark dot for the rest. They are spread
   // over the string so the first few are not bunched at one end, and none hangs behind the window.
   const bulbColors = isWinter ? ['#E5655A', '#6FBF8B', '#FFCF70'] : ['#E8925C', '#4ADE80', '#F5B041']

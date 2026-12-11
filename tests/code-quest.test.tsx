@@ -646,6 +646,26 @@ test('the busiest room stays well under the 131072-character drawing limit', () 
   }
 })
 
+// VS Code drew a 49-column room (367 px) across the band's whole width at the height it was given, and the
+// slice then cut the string and the floor off. A box up to `bleedPx` wide at that height must cut only the sides.
+test('a room drawn wider than it was told keeps its string and floor, losing only wall at the sides', () => {
+  for (const width of [360, 367, 640, 900]) {
+    for (const maxPx of [THEME.room.tightPx, 84, THEME.room.maxPx]) {
+      const svg = roomAt(new Date(2026, 6, 15, 21, 0), 12, { width, maxPx })
+      const [x = 0, , w = 0] = (/viewBox="([^"]+)"/.exec(svg)?.[1] ?? '').split(' ').map(Number)
+      const height = Number(/<svg[^>]* height="([\d.]+)"/.exec(svg)?.[1])
+      const at = `${width} px, cap ${maxPx}`
+      expect(w, at).toBeGreaterThanOrEqual((THEME.room.bleedPx * THEME.room.height) / height - 0.01)
+      expect(svg, at).toContain(`<rect x="${x}" y="138" width="${w.toFixed(2)}"`)
+      const ends = [...svg.matchAll(/<path d="M (-?[\d.]+) 1[45] Q [^"]* (-?[\d.]+) 1[45]" fill="none" stroke="#3F3F4E"/g)]
+        .flatMap(m => [Number(m[1]), Number(m[2])])
+      expect(Math.min(...ends), at).toBeLessThanOrEqual(x)
+      expect(Math.max(...ends), at).toBeGreaterThanOrEqual(x + w)
+      expect(svg.length, at).toBeLessThan(131072 / 2)
+    }
+  }
+})
+
 // Each day of 2027 at nine in the evening.
 const YEAR = Array.from({ length: 365 }, (_, i) => new Date(2027, 0, 1 + i, 21, 0))
 const skyOn = (when: Date) => skyEventOf(when.getTime())?.id ?? 'none'
@@ -1455,7 +1475,7 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
 
   // Room is the header and the strip: no tabs, no pickers.
   await full.press({ key: 'collapse-room' })
-  expect(String((await roomOf(full))?.props.source)).toContain('viewBox="-1.61 0 723.21 165" width="675" height="154"')
+  expect(String((await roomOf(full))?.props.source)).toContain('width="675" height="154" preserveAspectRatio="xMidYMid slice"')
   expect(await full.find({ type: 'Button', key: 'tab-room' })).toBeUndefined()
   expect(await full.find({ type: 'Button', key: 'decor-part-wall' })).toBeUndefined()
   expect(await full.find({ type: 'Text', text: /^\s*Lv 3\s*$/ })).toBeDefined()
@@ -3436,51 +3456,52 @@ test('the room in characters is four rows of sixteen cells for every stage, stat
 
 // What 0.23.0 draws for each of the states in `golden.ts`, in UTC: the room drawn on the reference's canvas. The default
 // companion and view must give these again, so a new species or view can never alter an existing room. The podium and the
-// share card are the 0.17.0 ones, untouched.
+// share card are the 0.17.0 ones, untouched. 0.28.3 ran the wall, its seams and the string on past both sides, so
+// a host that draws the room wider loses only wall; with those taken out every room here is 0.23.0's to the character.
 const DRAWN_BY_0_23: Record<string, string> = {
-  'lv1 h3': 'bb5a9cd5',
-  'lv4 h3': 'a32d5884',
-  'lv5 h3': 'f4da13e3',
-  'lv12 h3': '649b7438',
-  'lv21 h3': '86b25240',
-  'lv30 h3': 'ec2d9b41',
-  'lv1 h9': 'bb5a9cd5',
-  'lv4 h9': 'a32d5884',
-  'lv5 h9': 'f4da13e3',
-  'lv12 h9': '649b7438',
-  'lv21 h9': '86b25240',
-  'lv30 h9': 'ec2d9b41',
-  'lv1 h14': 'bb5a9cd5',
-  'lv4 h14': 'a32d5884',
-  'lv5 h14': 'f4da13e3',
-  'lv12 h14': '649b7438',
-  'lv21 h14': '86b25240',
-  'lv30 h14': 'ec2d9b41',
-  'lv1 h20': 'bb5a9cd5',
-  'lv4 h20': 'a32d5884',
-  'lv5 h20': 'f4da13e3',
-  'lv12 h20': '649b7438',
-  'lv21 h20': '86b25240',
-  'lv30 h20': 'ec2d9b41',
-  'coding': '4aff651e',
-  'testing': 'cd14563d',
-  'done': '81af941b',
-  'sad': '47601bde',
-  'waiting': '0066208e',
-  'calm': '4ed968e8',
-  'ring': '740b6bac',
-  'wide': 'f2e4d745',
-  'wide night winter': '80a076f7',
-  'asleep': '7ed03fa9',
-  'helpers': '1afb5361',
-  'visitor robin': '072e4f8e',
-  'visitor snail': '091a7419',
-  'visitor hedgehog': '37f5e420',
-  'visitor butterfly': 'ea7baf93',
-  'dual paper cat': '4fdfdd4a',
-  'crt neon fish': '53af2e0c',
-  'holo lava': '63930fdd',
-  'monitor candle': 'db93220b',
+  'lv1 h3': 'e38cd1e7',
+  'lv4 h3': 'eb17a56e',
+  'lv5 h3': 'd6d2d87d',
+  'lv12 h3': '72302342',
+  'lv21 h3': '5d98e582',
+  'lv30 h3': '3ffe1fa3',
+  'lv1 h9': 'e38cd1e7',
+  'lv4 h9': 'eb17a56e',
+  'lv5 h9': 'd6d2d87d',
+  'lv12 h9': '72302342',
+  'lv21 h9': '5d98e582',
+  'lv30 h9': '3ffe1fa3',
+  'lv1 h14': 'e38cd1e7',
+  'lv4 h14': 'eb17a56e',
+  'lv5 h14': 'd6d2d87d',
+  'lv12 h14': '72302342',
+  'lv21 h14': '5d98e582',
+  'lv30 h14': '3ffe1fa3',
+  'lv1 h20': 'e38cd1e7',
+  'lv4 h20': 'eb17a56e',
+  'lv5 h20': 'd6d2d87d',
+  'lv12 h20': '72302342',
+  'lv21 h20': '5d98e582',
+  'lv30 h20': '3ffe1fa3',
+  'coding': 'a65a52b0',
+  'testing': '40dab95f',
+  'done': '9eb2e5bd',
+  'sad': '6811bc88',
+  'waiting': '03bea1c0',
+  'calm': '6e901202',
+  'ring': '2d088d2e',
+  'wide': '656297b2',
+  'wide night winter': 'acee9760',
+  'asleep': 'bdde5915',
+  'helpers': 'd41ee37b',
+  'visitor robin': 'f59c5b08',
+  'visitor snail': '27eaf92f',
+  'visitor hedgehog': '6f5ba72e',
+  'visitor butterfly': '58f30d3d',
+  'dual paper cat': 'c4c06824',
+  'crt neon fish': '00f50cb0',
+  'holo lava': '84786617',
+  'monitor candle': '748b4847',
   'podium three': 'a8d839ce',
   'podium alone': 'db54e560',
   'podium plain': 'cc6734c0',
