@@ -13,6 +13,7 @@ import {
   THEME,
   VERSION,
   badgeWallSvg,
+  bandRowOf,
   celebrationSvg,
   chestSvg,
   findOf,
@@ -794,9 +795,9 @@ const SUMMARY_STEP = 4
 // What a drawn tree takes in height where there are pictures, by the band's ruler: a row for a line of text or a control,
 // a picture at its own height, a frame one row more; a row of children as tall as the tallest, a column the sum. The
 // band measures itself with it, so whatever it plans it is held to the window it is drawn in.
-const drawnHeight = (node: unknown): number => {
+const drawnHeight = (node: unknown, row: number): number => {
   if (Array.isArray(node)) {
-    return node.reduce((sum: number, child) => sum + drawnHeight(child), 0)
+    return node.reduce((sum: number, child) => sum + drawnHeight(child, row), 0)
   }
   if (typeof node !== 'object' || node === null) {
     return 0
@@ -806,13 +807,13 @@ const drawnHeight = (node: unknown): number => {
     return Number(props.height ?? 0)
   }
   if (type !== 'Box') {
-    return THEME.band.row
+    return row
   }
   const kids = children.flat(Infinity).filter(child => typeof child === 'object' && child !== null)
-  const heights = kids.map(drawnHeight)
+  const heights = kids.map(kid => drawnHeight(kid, row))
   const inner = props.flexDirection === 'row' ? Math.max(0, ...heights) : heights.reduce((sum, h) => sum + h, 0)
 
-  return inner + (props.borderStyle === undefined ? 0 : THEME.band.row)
+  return inner + (props.borderStyle === undefined ? 0 : row)
 }
 
 // A sentence in lines of at most `cells`, broken at spaces: the host would wrap it as well, but a row it wraps onto is
@@ -833,9 +834,8 @@ type WallPlan = { columns: number; shown: WallItem[]; hidden: number; hasBook: b
 // Fits the wall under `panelPx`, the height the tab body may take: every medal when they fit, otherwise the closest rows and a "more"
 // chip. What is left over takes the sky book line, then the keepsake strip, which is the first thing to fold behind the Relics filter.
 // The filter row above the wall is one text row; one row of medals stays whatever the height, as a wall of none would slice the list.
-const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilter, panelPx: number): WallPlan => {
+const planWall = (slotPx: number, items: readonly WallItem[], filter: BadgeFilter, panelPx: number, textRow: number): WallPlan => {
   const columns = wallColumns(slotPx)
-  const { row: textRow } = THEME.band
   const room = panelPx - textRow
   // The Relics filter's shelf is the keepsakes with their names, whatever the height: the names are what it is for.
   if (filter === 'relics') {
@@ -865,8 +865,7 @@ type RanksPlan = { isPicture: boolean; isZoomed: boolean; zoom: number; hasInsta
 // Fits the ranks under `panelPx`, less the period row where it is in the panel: the zoomed podium where the slot is wide and
 // it fits, then the podium at its own size with its places as text, then the places as a text list, as many of them as the height
 // holds with a row kept for where you stand. The install row goes where it fits after what is drawn.
-const planRanks = (slotPx: number, panelPx: number): RanksPlan => {
-  const { row: textRow } = THEME.band
+const planRanks = (slotPx: number, panelPx: number, textRow: number): RanksPlan => {
   const canZoom = slotPx >= PODIUM_ZOOM_PX
   const hasRight = canZoom && slotPx >= PODIUM_SIDE_PX
   // Without a column beside it, the podium has its places under it: one under a zoomed one, a few and you under a small one.
@@ -890,7 +889,7 @@ const planRanks = (slotPx: number, panelPx: number): RanksPlan => {
 }
 
 // Whether the share card's picture fits under `panelPx` with the panel's own row of buttons; where it does not, the card's text lines stand for it.
-const shareFits = (cardHeight: number, panelPx: number): boolean => cardHeight <= panelPx - THEME.band.row
+const shareFits = (cardHeight: number, panelPx: number, row: number): boolean => cardHeight <= panelPx - row
 
 // ---------------------------------------------------------------- engine glue
 
@@ -2646,6 +2645,7 @@ export const register: Register = on => {
     // The px the host shows before it scrolls, from the rows it gives the band: as many px a row as were measured, and
     // never more than the window measured, so a tall host does not get a band no one has seen fit.
     const windowPx = Math.min(THEME.band.window, Math.round((e.props.maxRows * THEME.band.window) / THEME.band.windowRows))
+    const row = bandRowOf(e.surface)
     const v = viewOf(await read($, game), now)
     const mode = await read($, collapse)
     const said = await read($, note)
@@ -2827,7 +2827,7 @@ export const register: Register = on => {
     // "on the clipboard" costs no height. With the period buttons in the tab row, the note stands beside the podium where the
     // zoomed one has a column beside it; anywhere else it is a row under the band, like the other tabs'.
     const isNoteBeside =
-      said !== '' && isPeriodInTabs && shownBoard !== null && shownBoard.error === '' && shownBoard.rows.length > 0 && roomPx >= PODIUM_SIDE_PX && planRanks(roomPx, windowPx - aroundRows * THEME.band.row).isZoomed
+      said !== '' && isPeriodInTabs && shownBoard !== null && shownBoard.error === '' && shownBoard.rows.length > 0 && roomPx >= PODIUM_SIDE_PX && planRanks(roomPx, windowPx - aroundRows * row, row).isZoomed
     const isNoteInPanel = hasArt && guest === null && (isShareOpen || (open === 'ranks' && joined !== null && (!isPeriodInTabs || isNoteBeside)))
     // The text rows the band stacks around the open tab: a waiting prompt, the agents at work, a note under the band.
     const strayRows = (waitedOn === '' ? 0 : 1) + crewRows + (said === '' || isNoteInPanel ? 0 : 1)
@@ -2857,7 +2857,7 @@ export const register: Register = on => {
         // The editors give each quest one row, with no frame, so the three and the footer fit the band's window; the
         // terminal keeps its framed cards. The rest-days line goes first when the rows do not fit, and the whole
         // footer too, unless a claim waits in it: the header's Claim button is put away while this tab is open.
-        const isFooterFit = panelPx >= (QUESTS_A_DAY + 1) * THEME.band.row
+        const isFooterFit = panelPx >= (QUESTS_A_DAY + 1) * row
         const hasFooter = !hasArt || isFooterFit || ready.length > 0
         panel = (
           <Box flexDirection="column" rowGap="sm">
@@ -2946,7 +2946,7 @@ export const register: Register = on => {
           }
         })
         const filters = hasArt && !hasNext ? wrapRows(ui, 'filters', filterUnits, filterUnits.length, e.props.bodyColumns - EDGE_CELLS) : null
-        const plan = planWall(slotPx, filtered, filter, panelPx - ((filters?.rows ?? 1) - 1) * THEME.band.row)
+        const plan = planWall(slotPx, filtered, filter, panelPx - ((filters?.rows ?? 1) - 1) * row, row)
         const wall = badgeWallSvg(plan.shown, slotPx, plan.columns, plan.hidden)
         const empty =
           filter === 'unlocked'
@@ -2999,7 +2999,7 @@ export const register: Register = on => {
         // The terminal's band is cut to its rows elsewhere; the others give the podium up before they grow past their height.
         // The period row takes one of the panel's rows unless the tab row has the buttons.
         const fit = hasArt
-          ? planRanks(slotPx, panelPx - (isPeriodInTabs ? 0 : THEME.band.row))
+          ? planRanks(slotPx, panelPx - (isPeriodInTabs ? 0 : row), row)
           : { isPicture: false, isZoomed: false, zoom: 1, hasInstall: true, listRows: RANK_ROWS }
         const isPictured = hasArt && fit.isPicture
         const isZoomed = isPictured && fit.isZoomed
@@ -3306,7 +3306,7 @@ export const register: Register = on => {
             <Box flexDirection="column" rowGap="sm">
               <Text bold color={THEME.color.amber}>{`Daily chest: +${won} XP`}</Text>
               {found !== undefined && <Text color={RARITY_COLOR[found.rarity]}>{`and a ${findLine(found)}. It is on your shelf now.`}</Text>}
-              {(!hasArt || panelPx >= CHEST_FRESH_ROWS * THEME.band.row) && <Text dimColor>A new chest waits on the sill tomorrow.</Text>}
+              {(!hasArt || panelPx >= CHEST_FRESH_ROWS * row) && <Text dimColor>A new chest waits on the sill tomorrow.</Text>}
             </Box>
           </Box>
         )
@@ -3330,12 +3330,12 @@ export const register: Register = on => {
         })
         const cardWidth = Math.round(THEME.share.width * THEME.share.scale)
         const cardHeight = Math.round(THEME.share.height * THEME.share.scale)
-        const hasPicture = slotPx >= cardWidth && shareFits(cardHeight, panelPx)
+        const hasPicture = slotPx >= cardWidth && shareFits(cardHeight, panelPx, row)
         // Beside the picture only when the text has room to be read; under it would add rows the band has no height for.
         const hasLines = !hasPicture || slotPx >= cardWidth + SHARE_TEXT_PX
         // Where the words stand for the card, as many of its lines as the height holds under the panel's row of buttons;
         // Copy card text copies all of them.
-        const shownLines = hasPicture ? cardLines : cardLines.slice(0, Math.max(1, Math.floor((panelPx - THEME.band.row) / THEME.band.row)))
+        const shownLines = hasPicture ? cardLines : cardLines.slice(0, Math.max(1, Math.floor((panelPx - row) / row)))
         panel = (
           <Box flexDirection="column" rowGap="sm">
             <Box flexDirection="row" alignItems="center" gap={1} flexWrap="wrap" rowGap="sm">
@@ -3476,7 +3476,7 @@ export const register: Register = on => {
 
     // The terminal has no picture and no height buttons: text rows that fit `maxRows`, the commands named in the room.
     if (plan !== null) {
-      const framed = frame((await buildPanel(windowPx - fixedRows * THEME.band.row)).panel)
+      const framed = frame((await buildPanel(windowPx - fixedRows * row)).panel)
       const slotCells = band.slot !== null && band.slot.type === 'Button' ? cellsOf(band.slot.props.label) + 4 : 0
       const status: StatusInput = {
         stage: stage.name,
@@ -3588,9 +3588,9 @@ export const register: Register = on => {
       const isHeaderFolded = step >= 2 && mode !== 'line'
       const headerCount = mode === 'line' || isHeaderFolded ? 1 : headerRowCount
       const crewCount = isCrewRow ? (agentRows === 0 ? 0 : 1) : crewRows
-      const panelPx = windowPx - (headerCount + tabRowCount + waitRows + crewCount + noteRows) * THEME.band.row
+      const panelPx = windowPx - (headerCount + tabRowCount + waitRows + crewCount + noteRows) * row
       const built = isSummarized(step) ? { panel: summaryOf(), underRoomRows: 0 } : await buildPanel(panelPx)
-      const roomCap = Math.max(step >= TIGHT_ROOM_STEP ? THEME.room.tightPx : THEME.room.minPx, Math.min(THEME.room.maxPx, panelPx - built.underRoomRows * THEME.band.row))
+      const roomCap = Math.max(step >= TIGHT_ROOM_STEP ? THEME.room.tightPx : THEME.room.minPx, Math.min(THEME.room.maxPx, panelPx - built.underRoomRows * row))
       const hasScene = showsScene && !(isSummarized(step) && open === 'room')
 
       return (
@@ -3620,7 +3620,7 @@ export const register: Register = on => {
       if (step === TIGHT_ROOM_STEP && !showsScene) {
         continue
       }
-      if (drawnHeight(await bandAt(step, false)) <= windowPx) {
+      if (drawnHeight(await bandAt(step, false), row) <= windowPx) {
         return bandAt(step, true)
       }
     }

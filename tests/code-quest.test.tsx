@@ -11,6 +11,7 @@ import {
   STAGES,
   THEME,
   VERSION,
+  bandRowOf,
   chestSvg,
   keepsakesOf,
   moonPhase,
@@ -34,6 +35,9 @@ import { TERM, TERM_TEXT_COL, cellsOf, sceneRows, termPlanOf, textOf, widthOf as
 import { CARDS, GOLDEN, PODIUMS, hashOf, steadyOf } from './golden'
 import { rowsOf } from './lines'
 import { VIEWS } from '../hooks/views'
+
+// The px VS Code's band counts a row as: nearly every band here is drawn on VS Code.
+const ROW = bandRowOf('vscode')
 
 // The contrast of two hex colours, as the web defines it.
 const luminance = (hex: string) => {
@@ -567,9 +571,9 @@ test('the room tells the real time, types while Claude works, and keeps the chos
   await room.press({ key: 'decor-computer-crt' })
   await room.unmount()
 
-  // The note, the parts and their choices leave the room no height at 90 columns, so the tab folds to its one row
+  // The note, the parts and their choices leave the room no height in 8 rows at 90 columns, so the tab folds to its one row
   // while Customize is open and the note stays; closing Customize brings the room back with the tea mug.
-  const after = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const after = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 8 } })
   expect(JSON.stringify(await after.drawn())).toContain('Retro CRT unlocks at Lv 7.')
   expect(await after.find({ type: 'Box', key: 'summary' })).toBeDefined()
   await after.press({ key: 'customize' })
@@ -778,10 +782,10 @@ test('the badge wall draws earned first, then the ones under way, then the locke
   const drawn = await svgNamed(wall, /badges earned/)
   const source = String(drawn?.props.source)
   const names = [...source.matchAll(/font-size="13"[^>]*>([^<]+)</g)].map(match => match[1])
-  // Earned in the list's order, then the ones with a count under way, then the locked ones, as many as the two rows the
-  // window leaves hold; the last cell is the chip for the other eight.
-  expect(names).toEqual(['First step', 'Green light', 'Flow state', 'Test pilot', 'Five in a row', 'Ten in a row', 'Red to green', '+8', 'more'])
-  expect(drawn?.props.height).toBe(2 * THEME.badgeWall.row)
+  // Earned in the list's order, then the ones with a count under way, then the locked ones, as many as the three rows the
+  // window leaves hold; the last cell is the chip for the other four.
+  expect(names).toEqual(['First step', 'Green light', 'Flow state', 'Test pilot', 'Five in a row', 'Ten in a row', 'Red to green', 'First commit', 'PR hunter', 'Refactor storm', 'Night owl', '+4', 'more'])
+  expect(drawn?.props.height).toBe(3 * THEME.badgeWall.row)
   // Its ring is drawn and says how far along it is; a locked one says what earns it.
   expect(source).toContain('>20/50<')
   expect(source).toContain('>fix a red test<')
@@ -803,13 +807,12 @@ test('the wall is built from the slot and the window: 2, 3, 4 or 5 columns, the 
   await $.command.run(typed('badges'))
   const rows = [
     // columns of the slot, the wall's height, how many cells the chip stands for, the keepsake strip, the sky book line
-    // Narrower than 90 the header would wrap onto two more rows and the tabs onto another, which leave the wall one row of
-    // medals and the band past the window; at 48 columns the band folds the header to one row instead, and the wall has
-    // the two rows. At 64 the tabs are two rows and the folded header leaves the wall one.
-    { columns: 48, wall: 2 * THEME.badgeWall.row, hidden: 0, strip: false, book: false },
-    { columns: 64, wall: THEME.badgeWall.row, hidden: 13, strip: false, book: false },
-    { columns: 90, wall: 2 * THEME.badgeWall.row, hidden: 8, strip: false, book: false },
-    { columns: 120, wall: 2 * THEME.badgeWall.row, hidden: 6, strip: false, book: false },
+    // Narrower than 90 the header wraps onto more rows and the tabs onto another, which take rows from the wall: it has
+    // two rows of medals at 48 and 64 columns and three from 90 on, where the 15 medals fit in the five columns of 120.
+    { columns: 48, wall: 2 * THEME.badgeWall.row, hidden: 12, strip: false, book: false },
+    { columns: 64, wall: 2 * THEME.badgeWall.row, hidden: 10, strip: false, book: true },
+    { columns: 90, wall: 3 * THEME.badgeWall.row, hidden: 4, strip: false, book: true },
+    { columns: 120, wall: 3 * THEME.badgeWall.row, hidden: 0, strip: false, book: true },
   ]
   for (const row of rows) {
     const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: row.columns } })
@@ -883,8 +886,9 @@ test('every Svg text is 11 px or more as drawn at four widths, and reads on both
     source: shareCardSvg({ level: 6, title: 'Developer', streak: 3, medals: [{ id: 'first-step', name: 'First step' }], caption: 'Today: +60 XP · 0/3 quests', species: 'classic' }),
     width: cardWidth,
   })
-  // Under 64 columns the header, the tabs and the strays leave a panel no height for a picture: it is one summary row.
-  expect(checked).not.toContain('badges/48')
+  // VS Code's rows are short enough that the header, the tabs and the strays leave the panel a picture even at 40 columns.
+  expect(checked).toContain('badges/40')
+  expect(checked).toContain('badges/48')
   expect(checked).toContain('badges/64')
   expect(checked).toContain('ranks/120')
   expect(checked).toContain('share/90')
@@ -921,9 +925,14 @@ test('the filters pick what the wall draws, are not stored, and say so when noth
   expect(relics).toContain('>Common<')
   expect(relics).toContain('>Legendary<')
   expect(relics).not.toContain('>?<')
-  // The named shelf takes the height; the book line under it is for a window with the rows left over.
-  expect(await band.find({ type: 'Text', text: /^Keepsakes 0\/10/ })).toBeUndefined()
-  expect(await band.find({ type: 'Text', text: /^Sky book / })).toBeUndefined()
+  // The named shelf takes the height; the book line under it is for a window with the rows left over, as VS Code's
+  // short rows leave at 12, and not for a host that gives the band 8.
+  expect(await band.find({ type: 'Text', text: /^Keepsakes 0\/10/ })).toBeDefined()
+  expect(await band.find({ type: 'Text', text: /^Sky book / })).toBeDefined()
+  const tight = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 8 } })
+  expect(await tight.find({ type: 'Text', text: /^Keepsakes 0\/10/ })).toBeUndefined()
+  expect(await tight.find({ type: 'Text', text: /^Sky book / })).toBeUndefined()
+  await tight.unmount()
 
   // All again: the wall has the rows the window leaves it and a chip for the rest.
   await band.press({ key: 'filter-all' })
@@ -1220,7 +1229,7 @@ test('agents at work show under the room and as helpers in it, and go when they 
   await clock.advance(60_000)
   expect(await band.find({ type: 'Text', text: '4m' })).toBeDefined()
 
-  // Four would stack five rows under the room and leave it no height at 90 columns: they share one row, the ones done counted.
+  // Four would stack five rows under the room and leave it no height in 8 rows at 90 columns: they share one row, the ones done counted.
   agents = [
     agentAt('a1', 'running', '\nReading the router\nthen the tests', 3),
     { ...agentAt('a2', 'waiting', '', 2), type: 'general-purpose' },
@@ -1229,10 +1238,12 @@ test('agents at work show under the room and as helpers in it, and go when they 
     agentAt('a0', 'completed', 'Earlier', 9),
   ]
   await $.turn.start({ text: '', turnId: 's2', agentId: 'a2' })
-  expect(await band.find({ type: 'Text', text: /^4 agents at work · Reading the router/ })).toBeDefined()
-  expect(await band.find({ type: 'Text', text: /· 1 done$/ })).toBeDefined()
-  const busy = await roomOf(band)
+  const crowded = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 8 } })
+  expect(await crowded.find({ type: 'Text', text: /^4 agents at work · Reading the router/ })).toBeDefined()
+  expect(await crowded.find({ type: 'Text', text: /· 1 done$/ })).toBeDefined()
+  const busy = await roomOf(crowded)
   expect(String(busy?.props.source).split('class="helper"').length - 1).toBe(3)
+  await crowded.unmount()
 
   agents = agents.map(agent => ({ ...agent, status: 'completed' as const, taskStatus: 'completed' as const }))
   await $.turn.complete({ ...answered('s1'), agentId: 'a1' })
@@ -1459,9 +1470,9 @@ test('the band opens the way it was left: Full, Room or 1-Line, and an older sto
   const full = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const strip = await roomOf(full)
   // 90 columns are 675 px, where the canvas would be 154.7 px; under two header rows and the tabs the window leaves the
-  // room 145, and the picture keeps the canvas's height and shows a wider slice of it.
-  expect(strip?.props.height).toBe(145)
-  expect(String(strip?.props.source)).toMatch(/width="675" height="145" preserveAspectRatio="xMidYMid slice"/)
+  // room 181, more than that, so the picture keeps the canvas's own height.
+  expect(strip?.props.height).toBe(154)
+  expect(String(strip?.props.source)).toMatch(/width="675" height="154" preserveAspectRatio="xMidYMid slice"/)
   // The face on now is drawn at rest too, so a held frame never shows a faceless companion.
   expect(String(strip?.props.source)).toMatch(/\.f-idle\{opacity:1;/)
   // An open tab takes the strip's place, and pressing the open tab again keeps it open.
@@ -1729,11 +1740,12 @@ test('the context pill is off until asked, shows the percent on a wide band, and
   expect((await on120.find({ type: 'Text', text: ctx }))?.text).toBe(' ctx 24% · 48k tok ')
   await on120.unmount()
   // The pill wraps with the rest of the header while the header fits the window. At 48 columns it would take four rows,
-  // so the band folds it to the one row the 1-Line height has, and the pill is left out with the state and the streak.
+  // so in a host that gives the band 8 rows the band folds it to the one row the 1-Line height has, and the pill is left
+  // out with the state and the streak.
   const wrapped = await wide(90)
   expect((await wrapped.find({ type: 'Text', text: ctx }))?.text).toBe(' ctx 24% · 48k tok ')
   await wrapped.unmount()
-  const folded = await wide(48)
+  const folded = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 8, bodyColumns: 48 } })
   expect(await folded.find({ type: 'Text', text: ctx })).toBeUndefined()
   expect(await nodeKeyed(await folded.drawn(), 'mini')).toBeDefined()
   await folded.unmount()
@@ -1833,12 +1845,12 @@ const treeHeightOf = (node: unknown): number => {
     return Number(props.height ?? 0)
   }
   if (type === 'Text' || type === 'Button' || type === 'Input') {
-    return THEME.band.row
+    return ROW
   }
   const heights = children.map(treeHeightOf)
   const inner = props.flexDirection === 'row' ? Math.max(0, ...heights) : heights.reduce((sum, h) => sum + h, 0)
 
-  return inner + (props.borderStyle === undefined ? 0 : THEME.band.row)
+  return inner + (props.borderStyle === undefined ? 0 : ROW)
 }
 
 // The header is a column of rows: two where the slot is wide, three or four where it is narrow. They are rows of the
@@ -1901,7 +1913,7 @@ test('the band is never taller than the window: every tab and height, 40 to 120 
   const pressed = await $.ui.mount({ ...BAND, surface: 'vscode' })
   await pressed.press({ key: 'share' })
   await pressed.press({ key: 'collapse-line' })
-  expect(heightOf(await pressed.drawn())).toBe(THEME.band.row)
+  expect(heightOf(await pressed.drawn())).toBe(ROW)
   await pressed.unmount()
 
   const seen: string[] = []
@@ -2037,11 +2049,12 @@ test('two agents at work share one row before the header folds: the crew row on 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await $.command.run(typed('quests'))
 
-  // Two agents are two rows and the tally under the quests: past the window, so they take one row between them.
+  // Two agents are two rows and the tally under the quests: past the window of a host that gives the band 7 rows, so
+  // they take one row between them.
   agents = [agentAt('a1', 'running', 'Reading the router', 3), agentAt('a2', 'running', 'Writing tests', 2)]
   await $.turn.start({ text: '', turnId: 's1', agentId: 'a1' })
   for (const columns of [90, 93]) {
-    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 7, bodyColumns: columns } })
     const tree = await band.drawn()
     const at = `${columns} columns`
     expect(stepOf(tree), at).toEqual({ isCrewRow: true, isHeaderFolded: false, isSummary: false, headerRows: 2 })
@@ -2051,7 +2064,7 @@ test('two agents at work share one row before the header folds: the crew row on 
   }
 
   // At 85 columns the header is three rows: the crew row alone does not bring the band in, and the header folds as well.
-  const narrow = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 85 } })
+  const narrow = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 7, bodyColumns: 85 } })
   const tree = await narrow.drawn()
   expect(stepOf(tree)).toMatchObject({ isCrewRow: true, isHeaderFolded: true, isSummary: false })
   expect(heightOf(tree)).toBeLessThanOrEqual(THEME.band.window)
@@ -2072,9 +2085,10 @@ test('two agents and a waiting prompt fold the header to one row, and the tab to
   await $.classic.PermissionRequest({ tool_name: 'Bash', tool_input: { command: 'rm -rf build' } })
   const prompt = { type: 'Text', text: 'Claude needs your OK to use Bash' } as const
 
-  // Badges at 48 columns: the header folded, the agents on a row and the prompt leave the wall its one row of medals.
+  // Badges at 48 columns in a host that gives the band 9 rows: the header folded, the agents on a row and the prompt
+  // leave the wall its one row of medals.
   await $.command.run(typed('badges'))
-  const badges = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 48 } })
+  const badges = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 9, bodyColumns: 48 } })
   const badgesTree = await badges.drawn()
   expect(stepOf(badgesTree)).toMatchObject({ isCrewRow: true, isHeaderFolded: true, isSummary: false, headerRows: 0 })
   expect((await svgNamed(badges, /badges earned/))?.props.height).toBe(THEME.badgeWall.row)
@@ -2082,10 +2096,10 @@ test('two agents and a waiting prompt fold the header to one row, and the tab to
   expect(heightOf(badgesTree)).toBeLessThanOrEqual(THEME.band.window)
   await badges.unmount()
 
-  // Quests at 48 columns: three quests and the claim row have no height left, so the tab says what it holds in one row,
-  // with the Claim button it cannot do without, and the prompt stays.
+  // Quests at 48 columns in 8 rows: three quests and the claim row have no height left, so the tab says what it holds in
+  // one row, with the Claim button it cannot do without, and the prompt stays.
   await $.command.run(typed('quests'))
-  const quests = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 48 } })
+  const quests = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 8, bodyColumns: 48 } })
   const tree = await quests.drawn()
   expect(stepOf(tree)).toMatchObject({ isCrewRow: true, isHeaderFolded: true, isSummary: true, headerRows: 0 })
   expect(await quests.find(prompt)).toBeDefined()
@@ -2124,7 +2138,7 @@ test('the Quests tab is one row to a quest with a thin bar, no frame, and a foot
   expect(await band.findAll({ type: 'Text', text: /^\d+\/\d+$/ })).toHaveLength(3)
   expect(await band.findAll({ type: 'Text', text: /^\s*ready\s*$/ })).toHaveLength(3)
   // The three rows and the footer of the rest line, Claim and Copy today's card are four rows.
-  expect(heightOf(tree) - heightOf(nodeKeyed(tree, 'header')) - tabRowsOf(tree) * THEME.band.row).toBe(4 * THEME.band.row)
+  expect(heightOf(tree) - heightOf(nodeKeyed(tree, 'header')) - tabRowsOf(tree) * ROW).toBe(4 * ROW)
   expect((await band.find({ type: 'Button', key: 'claim' }))?.props.label).toMatch(/^Claim \+\d+$/)
   expect(await band.find({ type: 'Button', key: 'copy-card' })).toBeDefined()
   expect(await band.find({ type: 'Text', text: /^Claim all three to bank a rest day/ })).toBeDefined()
@@ -2138,9 +2152,10 @@ test('the Quests tab is one row to a quest with a thin bar, no frame, and a foot
   expect(heightOf(await narrow.drawn())).toBeLessThanOrEqual(THEME.band.window)
   await narrow.unmount()
 
-  // The claim leaves a note under the band, a row of the window the footer's Copy button and rest line then have no room for.
+  // The claim leaves a note under the band, a row of the window the footer's Copy button and rest line then have no room
+  // for where the host gives the band 7 rows.
   await $.command.run(typed('claim'))
-  const claimed = await $.ui.mount({ ...BAND, surface: 'vscode' })
+  const claimed = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 7 } })
   expect(await claimed.findAll({ type: 'Text', text: /^\s*✓ claimed\s*$/ })).toHaveLength(3)
   expect(await claimed.find({ type: 'Text', text: /new badge: Quest master/ })).toBeDefined()
   expect(await claimed.find({ type: 'Button', key: 'claim' })).toBeUndefined()
@@ -2219,7 +2234,7 @@ test('the tab row has Customize and Visit at its end, and Visit is short where t
   for (const columns of [93, 100, 120]) {
     const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
     const tree = await band.drawn()
-    expect(Number((await roomOf(band))?.props.height), `${columns} columns`).toBe(Math.min(roomSizeOf(columns * THEME.px.cell).height, THEME.band.window - (headerRowsOf(tree) + tabRowsOf(tree)) * THEME.band.row))
+    expect(Number((await roomOf(band))?.props.height), `${columns} columns`).toBe(Math.min(roomSizeOf(columns * THEME.px.cell).height, THEME.band.window - (headerRowsOf(tree) + tabRowsOf(tree)) * ROW))
     await band.unmount()
   }
 })
@@ -2273,8 +2288,10 @@ test('a waiting prompt above the badge wall takes a row from the wall, not from 
 
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
   await $.command.run(typed('badges'))
+  // In 11 rows the window has 141 px under the header, the tabs and the filters at 120 columns: three rows of medals, and
+  // the prompt's row is what leaves two.
   const wallAt = async (columns: number) => {
-    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 11, bodyColumns: columns } })
     const height = Number((await svgNamed(band, /badges earned/))?.props.height)
     const used = heightOf(await band.drawn())
     const isWaiting = (await band.find({ type: 'Text', text: 'Claude needs your OK to use Bash' })) !== undefined
@@ -2301,9 +2318,9 @@ test('a waiting prompt above the badge wall takes a row from the wall, not from 
       expect(height, `${columns} columns`).toBeGreaterThanOrEqual(THEME.badgeWall.row)
     }
   }
-  // At 120 columns the window holds two rows of medals; the prompt takes one.
-  expect(calm.get(120)).toBe(2 * THEME.badgeWall.row)
-  expect((await wallAt(120)).height).toBe(THEME.badgeWall.row)
+  // At 120 columns the window holds three rows of medals; the prompt takes one.
+  expect(calm.get(120)).toBe(3 * THEME.badgeWall.row)
+  expect((await wallAt(120)).height).toBe(2 * THEME.badgeWall.row)
 })
 
 const INSTALL = '/plugin install code-quest --marketplace harundogdu/code-quest'
@@ -2329,8 +2346,10 @@ test('ranks playing alone: a podium with two open seats, what is new beside it, 
   await $.command.run(typed('ranks'))
   const band = await $.ui.mount({ ...BAND, surface: 'vscode' })
   const podium = await svgNamed(band, /^Podium/)
-  // As near 1.5 times its box as the window leaves it, 1.45 here, so its 8 to 9 unit text is drawn at 11.6 to 13 px.
-  expect(podium?.props).toMatchObject({ width: 348, height: 145 })
+  // The full 1.5 times its box, as VS Code's short rows leave the window the height for it, so its 8 to 9 unit text is
+  // drawn at 12 to 13.5 px.
+  const zoomed = { width: THEME.podium.width * THEME.podium.zoom, height: THEME.podium.height * THEME.podium.zoom }
+  expect(podium?.props).toMatchObject(zoomed)
   expect(String(podium?.props.source).match(/>Open seat</g)?.length).toBe(2)
   expect(String(podium?.props.source)).toContain('>Harun</text>')
   const texts = await textsOf(band)
@@ -2350,7 +2369,7 @@ test('ranks playing alone: a podium with two open seats, what is new beside it, 
   // The note takes the side column's last row, so the podium and the band keep their height.
   expect(await band.find({ type: 'Text', text: /^The install command is on the clipboard/ })).toBeDefined()
   expect(heightOf(await band.drawn())).toBe(before)
-  expect((await svgNamed(band, /^Podium/))?.props.height).toBe(145)
+  expect((await svgNamed(band, /^Podium/))?.props.height).toBe(zoomed.height)
   // The period buttons are at the end of the tab row, and the panel has no row of its own for them.
   const tabs = nodeKeyed(await band.drawn(), 'tabs')
   expect(JSON.stringify(tabs)).toContain('period-week')
@@ -2409,22 +2428,22 @@ test('ranks past the third place list them beside the podium; where the window l
     const podium = await svgNamed(band, /^Podium/)
     const texts = await textsOf(band)
     const at = `${columns} columns`
-    // Under the header and the tabs of 90 columns the window leaves the podium 145 px, a zoom of 1.45. From 64 columns the
-    // header would take three rows, so the band folds it to one and the podium has the same 145 px. At 48 the tab row wraps
-    // as well, and the podium is drawn at its own size, unlabeled, with the first places as text beside it; at 40 there is
-    // no width beside it and the places are a text list.
-    const isPictured = columns >= 64
-    const isSmall = columns === 48
+    // Under the header and the tabs of 90 columns the window leaves the podium its full zoom, 150 px. At 64 the header takes
+    // three rows and the period buttons a row of the panel, which leave the podium no 150 px: it is drawn at its own size,
+    // unlabeled, with the first places as text, as it is at 48 where the tab row wraps as well; at 40 there is no width
+    // beside it and the places are a text list.
+    const isPictured = columns >= 90
+    const isSmall = columns === 48 || columns === 64
     const isInTabs = columns >= 90
-    expect(podium?.props.width, at).toBe(isPictured ? 348 : isSmall ? 240 : undefined)
-    expect(podium?.props.height, at).toBe(isPictured ? 145 : isSmall ? 100 : undefined)
+    expect(podium?.props.width, at).toBe(isPictured ? 360 : isSmall ? 240 : undefined)
+    expect(podium?.props.height, at).toBe(isPictured ? 150 : isSmall ? 100 : undefined)
     expect(String(podium?.props.source).includes('>Ada</text>'), at).toBe(isPictured)
     // The labeled podium draws the first three itself; anywhere else the names are text.
     expect(texts.includes('Ada'), at).toBe(!isPictured)
     // Beside the labeled podium four places from the fourth; beside the small one the first two and where you stand.
     expect(texts.includes('Di'), at).toBe(isPictured)
     expect(texts.includes('Fay'), at).toBe(isPictured)
-    // The folded header leaves the podium at 64 columns three places beside it, not four.
+    // Gus is the seventh place, the last of the four beside the zoomed podium.
     expect(texts.includes('Gus'), at).toBe(isInTabs)
     // Eighth is you, outside the list: the line says where you stand, in the left column when there is one.
     expect(texts.some(text => text.includes('#8')), at).toBe(true)
@@ -2574,9 +2593,12 @@ test('a waiting prompt and the agents at work above Ranks or Share take height f
   mock.clock(on, { now: NOW })
   await $.session.start({ cwd: '/', surface: 'vscode', isInteractive: true })
 
+  // 10 of the 12 rows the window was measured at, 201 px: under two header rows and the tabs (60 px) the zoomed podium has
+  // 141 px, which is still labeled, and an agent's row takes it down to 121, where it is not.
+  const maxRows = 10
   const measure = async (label: string, view: 'ranks' | 'full' | 'room' | 'line', columns: number) => {
     await $.command.run(typed(view))
-    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows, bodyColumns: columns } })
     if (view !== 'ranks') {
       await band.press({ key: 'share' })
       await band.press({ key: 'share-copy' })
@@ -2605,7 +2627,8 @@ test('a waiting prompt and the agents at work above Ranks or Share take height f
     return drawn
   }
 
-  // With nothing above them the zoomed podium has its 150 px; the install row (70 px more) has no height beside it.
+  // With nothing above them the zoomed podium has the 141 px of the window; the install row (70 px more) has no height
+  // beside it.
   expect(await measure('calm', 'ranks', 120)).toMatchObject({ podium: true, install: false })
   for (const view of ['full', 'room', 'line'] as const) {
     expect(await measure('calm', view, 90), view).toMatchObject({ card: false, words: true })
@@ -2620,7 +2643,7 @@ test('a waiting prompt and the agents at work above Ranks or Share take height f
   await $.turn.start({ text: 'go', turnId: 't1' })
   for (const columns of [120, 90]) {
     expect(await measure('one row', 'ranks', columns)).toMatchObject({ podium: true })
-    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows, bodyColumns: columns } })
     expect((await svgNamed(band, /^Podium/))?.props.height, `${columns} columns`).toBe(THEME.podium.height)
     await band.unmount()
   }
@@ -2976,7 +2999,7 @@ test('the Room tab shows the parts after Customize, a part opens its choices and
   expect(await labelOf('visit-open')).toBe('Visit a friend')
   expect(await labelOf('copy-room')).toBeUndefined()
   expect((await keys()).filter(key => key.startsWith('decor-part-'))).toEqual([])
-  expect(Number((await roomOf(band))?.props.height)).toBe(145)
+  expect(Number((await roomOf(band))?.props.height)).toBe(154)
 
   // Open: the parts and Copy room code under the room, which has given up height for them; no part is open.
   await band.press({ key: 'customize' })
@@ -3003,9 +3026,10 @@ test('the Room tab shows the parts after Customize, a part opens its choices and
   expect(keysIn(parts).includes('visit-open')).toBe(false)
   const tabs = nodeKeyed(await band.drawn(), 'tabs')
   expect(keysIn(tabs).slice(-3)).toEqual(['tabs-spacer', 'customize', 'visit-open'])
-  // The two rows of parts would leave the room under its floor beside a header on two rows, so the band folds the header to
-  // one: the room has the window less that row, the tab row and the parts' two rows.
-  expect(Number((await roomOf(band))?.props.height)).toBe(THEME.band.window - 4 * THEME.band.row)
+  // The two rows of parts leave the room above its floor beside a header on two rows, so the header stays: the room has the
+  // window less the header's two rows, the tab row and the parts' two rows.
+  expect(Number((await roomOf(band))?.props.height)).toBe(THEME.band.window - 5 * ROW)
+  expect(Number((await roomOf(band))?.props.height)).toBeGreaterThanOrEqual(THEME.room.minPx)
 
   // A part opens its choices under the parts and is the plain Button; the worn one has a check, a locked one its level.
   await band.press({ key: 'decor-part-species' })
@@ -3152,7 +3176,7 @@ test('1-Line stays one row at every width: the level, the bar and the controls a
     const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: columns } })
     const at = `${columns} columns`
     const texts = await textsOf(band)
-    expect(heightOf(await band.drawn()), at).toBe(THEME.band.row)
+    expect(heightOf(await band.drawn()), at).toBe(ROW)
     expect(texts, at).toContain(' Lv 6 ')
     expect(await svgNamed(band, /XP to Lv 7/), at).toBeDefined()
     const buttons = (await band.findAll({ type: 'Button' })).filter(button => String(button.key).startsWith('collapse-'))
@@ -3934,7 +3958,7 @@ test('a folded band draws its room once, so the room does not start over on ever
   await $.turn.start({ text: 'go', turnId: 't1' })
   const sources: string[] = []
   for (let i = 0; i < 3; i += 1) {
-    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, bodyColumns: 90 } })
+    const band = await $.ui.mount({ ...BAND, surface: 'vscode', props: { ...BAND.props, maxRows: 8, bodyColumns: 90 } })
     // The agents share one row here: the band was built more than once before this one was shown.
     expect(await band.find({ key: 'crew-row' })).toBeDefined()
     sources.push(String((await roomOf(band))?.props.source))

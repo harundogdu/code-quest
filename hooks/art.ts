@@ -46,11 +46,12 @@ export const THEME = {
   // `bleedPx`: the widest box a host may draw the room in at the height it was given. VS Code fills the band's
   // width whatever the columns say, so the wall and the string run on that far and the slice cuts only the sides.
   room: { width: 720, height: 165, maxPx: 165, minPx: 90, tightPx: 48, bleedPx: 1600 },
-  // Measured on the owner's VS Code, in CSS px (the screenshot was 1.1 times that, from the medal rows and the podium
-  // steps): a row of Buttons with the gap under it is 32 px, and the host showed `window` px of the band's content
-  // before it scrolled when it gave the band `maxRows` 12 (the store's `band-seen`). A shorter host gets the same px a
-  // row; a taller one is held to `window`, the most anyone has been seen to get.
-  band: { row: 32, window: 241, windowRows: 12 },
+  // Measured on the owner's VS Code, in CSS px (its screenshots are 1.2 times that: the zoomed podium's steps, 68 units
+  // apart at 1.5 px a unit, were 122 apart): the host showed `window` px of the band's content before it scrolled when
+  // it gave the band `maxRows` 12 (the store's `band-seen`), and its rows of Buttons stood 18 px apart, kept here as
+  // the 20 px a host row of that window is. Elsewhere a row is taken as 32 px, the desktop's larger Buttons with the
+  // gap under them. A shorter host gets the same px a row; a taller one is held to `window`.
+  band: { row: 32, rowOn: { vscode: 20 } as Partial<Record<string, number>>, window: 241, windowRows: 12 },
   // One cell across, as the host lays out a 13 px band: the slot's width in px is `bodyColumns` times this.
   px: { cell: 7.5 },
   // The badge wall: a medal row is 42 px of hexagon and 4 of air; a cell needs `cell` px so the longest name
@@ -62,7 +63,7 @@ export const THEME = {
   share: { width: 600, height: 340, scale: 0.62 },
 } as const
 
-export const VERSION = '0.28.3'
+export const VERSION = '0.28.4'
 
 export const MOTION_OFF = '@media (prefers-reduced-motion:reduce){*{animation:none!important}}'
 // The room's face, sky and clock hands get their state from where each animation stands, so with
@@ -649,6 +650,9 @@ export const RING_MS = 1700
 // The size the room is drawn at for a slot `slotPx` wide: the canvas's own proportions, capped in height. When the
 // cap is what limits it, the picture is wider than the canvas and the wall, the seams, the floor and the string of
 // lights run on past both its sides; below the cap nothing of the canvas is cut.
+// The px the band counts a row of text or Buttons as, on the surface it is drawn on.
+export const bandRowOf = (surface: string) => THEME.band.rowOn[surface] ?? THEME.band.row
+
 export const roomSizeOf = (slotPx: number = THEME.room.width, maxPx: number = THEME.room.maxPx) => {
   const { width: canvasWidth, height: canvasHeight } = THEME.room
   const width = Math.round(slotPx)
